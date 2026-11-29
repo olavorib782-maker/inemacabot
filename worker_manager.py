@@ -55,6 +55,7 @@ class WorkerManager:
                 artifact_store=self.artifact_store,
                 event_bus=self.event_bus,
                 job_registry=self.job_registry,
+                paid_tasks_db_path=self.paid_tasks_db_path,
             ),
             "mkitextos": TextWorker(
                 self.queue_manager,

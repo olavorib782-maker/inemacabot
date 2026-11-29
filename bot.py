@@ -32,7 +32,11 @@ from improvisor_client import (
     ImproVisorClientConfig,
 )
 from job_registry import JobRegistry
-from job_service import GuideTonesRequestError, JobService
+from job_service import (
+    GuideTonesRequestError,
+    JobService,
+    NarrationReferenceError,
+)
 from leadsheet_builder import LeadsheetBuilder, LeadsheetValidationError
 from queue_manager import QueueManager
 from router import Router
@@ -287,6 +291,11 @@ async def photo_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             relative_path=relative_path,
             prompt=prompt,
         )
+    except NarrationReferenceError as error:
+        partial_path.unlink(missing_ok=True)
+        input_path.unlink(missing_ok=True)
+        await message.reply_text(str(error))
+        return
     except Exception as error:
         partial_path.unlink(missing_ok=True)
         input_path.unlink(missing_ok=True)

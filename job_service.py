@@ -121,6 +121,60 @@ def parse_video_caption(text: str) -> tuple[str, str, str]:
     )
 
 
+class NarrationReferenceError(ValueError):
+    """Solicitacao invalida de reutilizacao de narracao."""
+
+
+def parse_narration_reference(
+    text: str,
+) -> tuple[str | None, bool, str]:
+    """Extrai referencia de narracao e autorizacao."""
+    from uuid import UUID
+
+    campos = {}
+    restantes = []
+
+    for linha in text.splitlines():
+        chave, separador, valor = linha.partition(":")
+        chave = chave.strip().casefold()
+
+        if separador and chave in (
+            "narracao", "narração",
+            "autorizar video", "autorizar vídeo",
+        ):
+            campo = (
+                "narracao"
+                if chave in ("narracao", "narração")
+                else "autorizacao"
+            )
+
+            if campo in campos:
+                raise NarrationReferenceError("Campo duplicado na legenda.")
+
+            campos[campo] = valor.strip()
+        else:
+            restantes.append(linha)
+
+    if not campos:
+        return None, False, text
+
+    referencia = campos.get("narracao")
+
+    if not referencia:
+        raise NarrationReferenceError("Informe o ID da narracao.")
+
+    try:
+        referencia = str(UUID(referencia))
+    except ValueError:
+        raise NarrationReferenceError("ID de narracao invalido.") from None
+
+    autorizado = (
+        campos.get("autorizacao", "").casefold() == "sim"
+    )
+
+    return referencia, autorizado, "\n".join(restantes)
+
+
 class JobService:
     """Cria e enfileira trabalhos a partir das decisões do roteador."""
 
@@ -180,6 +234,63 @@ class JobService:
         await self.queue_manager.put(job)
         return job
 
+    async def _validar_reutilizacao(
+        self,
+        chat_id: int,
+        referencia: str,
+        autorizado: bool,
+        legenda: str,
+    ) -> None:
+        from narration_reuse import recuperar_narracao
+
+        if autorizado is not True:
+            raise NarrationReferenceError(
+                "Producao de video nao autorizada. "
+                "Informe Autorizar video: sim."
+            )
+
+        direcao_iniciada = False
+
+        for linha in legenda.splitlines():
+            linha = linha.strip()
+
+            if not linha:
+                continue
+
+            chave, separador, _ = linha.partition(":")
+            chave = chave.strip().casefold()
+
+            if separador and chave in {"fala", "voz"}:
+                raise NarrationReferenceError(
+                    "Nao combine narracao existente com Fala ou Voz."
+                )
+
+            if separador and chave in {"direcao", "direção"}:
+                direcao_iniciada = True
+                continue
+
+            if not direcao_iniciada:
+                raise NarrationReferenceError(
+                    "Use Direcao: para instrucoes visuais."
+                )
+
+        if self.artifact_store is None:
+            raise NarrationReferenceError(
+                "Armazenamento de narracoes indisponivel."
+            )
+
+        try:
+            await recuperar_narracao(
+                referencia,
+                chat_id,
+                self.job_registry,
+                self.artifact_store,
+            )
+        except ValueError as error:
+            raise NarrationReferenceError(
+                "Narracao indisponivel ou invalida."
+            ) from error
+
     async def submit_video_photo(
         self,
         chat_id: int,
@@ -189,9 +300,44 @@ class JobService:
     ) -> Job:
         """Persiste e enfileira um Job de vídeo a partir de uma foto enviada."""
 
-        fala, direcao, voz = parse_video_caption(prompt)
+        referencia, autorizado, legenda = (
+            parse_narration_reference(prompt)
+        )
 
-        dados: dict[str, str] = {}
+        dados: dict[str, str | bool] = {}
+
+        if referencia is not None:
+            await self._validar_reutilizacao(
+                chat_id,
+                referencia,
+                autorizado,
+                legenda,
+            )
+
+            dados["narracao_job_id"] = referencia
+            dados["video_autorizado"] = autorizado
+
+            partes_direcao = []
+
+            for linha in legenda.splitlines():
+                chave, separador, valor = linha.partition(":")
+
+                if separador and chave.strip().casefold() in {
+                    "direcao", "direção"
+                }:
+                    partes_direcao.append(valor.strip())
+                else:
+                    partes_direcao.append(linha.strip())
+
+            direcao = " ".join(
+                parte for parte in partes_direcao if parte
+            )
+
+            fala = ""
+            voz = ""
+
+        else:
+            fala, direcao, voz = parse_video_caption(prompt)
 
         if fala:
             dados["fala"] = fala

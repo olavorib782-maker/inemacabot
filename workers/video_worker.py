@@ -19,6 +19,7 @@ from queue_manager import QueueManager
 from workers.base_worker import BaseWorker
 from job_event_bus import JobEventBus
 from job_registry import JobRegistry
+from paid_task_guard import PaidTaskGuard, PaidTaskError
 
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ class VideoWorker(BaseWorker):
         artifact_store: ArtifactStore | None = None,
         event_bus: JobEventBus | None = None,
         job_registry: JobRegistry | None = None,
+        paid_tasks_db_path: Path | None = None,
     ) -> None:
         if fila != self._FILA:
             raise ValueError("VideoWorker aceita apenas a fila mkivideos.")
@@ -58,6 +60,7 @@ class VideoWorker(BaseWorker):
 
         self.agent_runner = agent_runner
         self.artifact_store = artifact_store or ArtifactStore("artifacts")
+        self.paid_tasks_db_path = paid_tasks_db_path
 
     async def process_job(self, job: Job) -> str:
         """Processa vídeo real ou mantém o fluxo textual antigo."""
@@ -118,7 +121,30 @@ class VideoWorker(BaseWorker):
             )
         ).strip().lower()
 
-        if fala and motor_fala in {
+        referencia = job.dados.get("narracao_job_id")
+
+        if "narracao_job_id" in job.dados:
+            if not isinstance(referencia, str) or not referencia.strip():
+                raise ValueError("Referencia de narracao invalida.")
+
+            if job.dados.get("video_autorizado") is not True:
+                raise ValueError("Producao de video nao autorizada.")
+
+            if fala or "voz" in job.dados:
+                raise ValueError("Comandos de voz conflitantes.")
+
+            if motor_fala not in {"kling_avatar", "infinite_talk"}:
+                raise ValueError("Motor incompativel com narracao reutilizada.")
+
+            if self.job_registry is None:
+                raise ValueError("Registro de narracoes indisponivel.")
+
+            if self.paid_tasks_db_path is None:
+                raise PaidTaskError(
+                    "Protecao financeira indisponivel."
+                )
+
+        if (fala or referencia) and motor_fala in {
             "kling_avatar",
             "infinite_talk",
         }:
@@ -143,11 +169,25 @@ class VideoWorker(BaseWorker):
                 )
             )
 
-            await self._generate_tts_voice(
-                fala,
-                voz_path,
-                voice=voz,
-            )
+            if referencia:
+                from narration_reuse import recuperar_narracao
+
+                origem = await recuperar_narracao(
+                    referencia,
+                    job.chat_id,
+                    self.job_registry,
+                    self.artifact_store,
+                )
+
+                await asyncio.to_thread(
+                    shutil.copyfile, origem, voz_path
+                )
+            else:
+                await self._generate_tts_voice(
+                    fala,
+                    voz_path,
+                    voice=voz,
+                )
 
             job.artifacts.append(
                 JobArtifact(
@@ -178,6 +218,7 @@ class VideoWorker(BaseWorker):
                     voz_path,
                     avatar_path,
                     direcao=direcao,
+                    **({"job_id": job.id} if referencia else {}),
                 )
             else:
                 await self._generate_kie_infinitalk(
@@ -185,6 +226,7 @@ class VideoWorker(BaseWorker):
                     voz_path,
                     avatar_path,
                     direcao=direcao,
+                    **({"job_id": job.id} if referencia else {}),
                 )
 
             job.artifacts.append(
@@ -1536,6 +1578,47 @@ class VideoWorker(BaseWorker):
 
         return output_path
 
+    async def _obter_task_id_protegido(
+        self,
+        job_id: str,
+        modelo: str,
+        criar_tarefa,
+    ) -> str:
+        """Cria ou recupera uma tarefa paga sem duplicidade."""
+
+        if self.paid_tasks_db_path is None:
+            raise PaidTaskError(
+                "Protecao financeira indisponivel."
+            )
+
+        guard = PaidTaskGuard(self.paid_tasks_db_path)
+        registro = guard.consultar(job_id)
+
+        if registro is not None:
+            if registro["model"] != modelo:
+                raise PaidTaskError(
+                    "Modelo diferente da tarefa registrada."
+                )
+
+            if (
+                registro["state"] == "submitted"
+                and registro["task_id"]
+            ):
+                return registro["task_id"]
+
+            raise PaidTaskError(
+                "Reserva pendente. Novo envio bloqueado."
+            )
+
+        guard.reservar(job_id, modelo)
+
+        task_id = await criar_tarefa()
+
+        guard.registrar_task_id(job_id, task_id)
+
+        return task_id
+
+
     async def _generate_kie_kling_avatar(
         self,
         image_path: Path,
@@ -1543,20 +1626,29 @@ class VideoWorker(BaseWorker):
         output_path: Path,
         prompt: str | None = None,
         direcao: str = "",
+        job_id: str | None = None,
     ) -> Path:
         """Executa o ciclo completo do Kling AI Avatar Standard pela KIE."""
 
-        image_url, audio_url = await asyncio.gather(
-            self._upload_kie_file(image_path),
-            self._upload_kie_file(audio_path),
-        )
+        async def criar_tarefa():
+            image_url, audio_url = await asyncio.gather(
+                self._upload_kie_file(image_path),
+                self._upload_kie_file(audio_path),
+            )
 
-        task_id = await self._create_kie_kling_avatar_task(
-            image_url,
-            audio_url,
-            prompt=prompt,
-            direcao=direcao,
-        )
+            return await self._create_kie_kling_avatar_task(
+                image_url,
+                audio_url,
+                prompt=prompt,
+                direcao=direcao,
+            )
+
+        if job_id is not None:
+            task_id = await self._obter_task_id_protegido(
+                job_id, "kling/ai-avatar-standard", criar_tarefa
+            )
+        else:
+            task_id = await criar_tarefa()
 
         result_url = await self._wait_kie_task_result(
             task_id,
@@ -1577,21 +1669,30 @@ class VideoWorker(BaseWorker):
         prompt: str | None = None,
         resolution: str = "480p",
         direcao: str = "",
+        job_id: str | None = None,
     ) -> Path:
         """Executa o ciclo completo do InfiniteTalk pela KIE."""
 
-        image_url, audio_url = await asyncio.gather(
-            self._upload_kie_file(image_path),
-            self._upload_kie_file(audio_path),
-        )
+        async def criar_tarefa():
+            image_url, audio_url = await asyncio.gather(
+                self._upload_kie_file(image_path),
+                self._upload_kie_file(audio_path),
+            )
 
-        task_id = await self._create_kie_infinitalk_task(
-            image_url,
-            audio_url,
-            prompt=prompt,
-            resolution=resolution,
-            direcao=direcao,
-        )
+            return await self._create_kie_infinitalk_task(
+                image_url,
+                audio_url,
+                prompt=prompt,
+                resolution=resolution,
+                direcao=direcao,
+            )
+
+        if job_id is not None:
+            task_id = await self._obter_task_id_protegido(
+                job_id, "infinitalk/from-audio", criar_tarefa
+            )
+        else:
+            task_id = await criar_tarefa()
 
         result_url = await self._wait_kie_task_result(
             task_id

@@ -1036,3 +1036,43 @@ def test_send_document_legenda_longa(tmp_path):
         ) == legenda
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("legenda, resposta", [
+    (
+        "Narracao: invalido",
+        "ID de narracao invalido",
+    ),
+    (
+        "Narracao: 71906d42-1fb3-4619-b9cd-de99c29c0bf1",
+        "Producao de video nao autorizada",
+    ),
+])
+def test_photo_message_narracao_rejeitada(
+    tmp_path, legenda, resposta
+):
+    async def scenario():
+        services = _document_services(tmp_path)
+
+        message = _FakePhotoMessage(
+            caption=legenda,
+            chat_id=42,
+        )
+
+        bot = _FakeTelegramBot("imagem-falsa")
+
+        await photo_message(
+            _message_update(42, message),
+            _document_context(services, bot),
+        )
+
+        assert len(message.replies) == 1
+        assert resposta in message.replies[0]
+
+        queue = services.job_service.queue_manager
+        assert queue.size("mkivideos") == 0
+
+        assert not list(tmp_path.rglob("input.jpg"))
+        assert not list(tmp_path.rglob("input.jpg.part"))
+
+    asyncio.run(scenario())
