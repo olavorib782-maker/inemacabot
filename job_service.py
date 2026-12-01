@@ -339,9 +339,14 @@ class JobService:
 
         dados: dict[str, str | bool] = {}
 
-        if referencia is not None:
-            motor, legenda = parse_video_motor(legenda)
+        motor, legenda = parse_video_motor(legenda)
 
+        if motor is not None and referencia is None:
+            raise NarrationReferenceError(
+                "A selecao de Motor exige uma narracao aprovada."
+            )
+
+        if referencia is not None:
             if motor is not None:
                 dados["motor_fala"] = motor
 

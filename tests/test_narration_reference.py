@@ -303,3 +303,29 @@ async def test_bloqueia_motor_solicitacao_invalida(
     assert manager.size("mkivideos") == 0
     assert registry.get("job-motor-2") is None
     recuperar.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legenda", [
+    "Motor: kling",
+    "Motor: infinitetalk",
+    "Motor: desconhecido",
+    "Motor:",
+    "Motor: infinitetalk\nFala: Bom dia!",
+])
+async def test_bloqueia_motor_sem_referencia(
+    ambiente_enfileiramento, legenda
+):
+    service, manager, registry, recuperar = (
+        ambiente_enfileiramento
+    )
+
+    with pytest.raises(NarrationReferenceError):
+        await service.submit_video_photo(
+            123, "job-motor-sem-ref",
+            "job-motor-sem-ref/input.jpg", legenda
+        )
+
+    assert manager.size("mkivideos") == 0
+    assert registry.get("job-motor-sem-ref") is None
+    recuperar.assert_not_awaited()
