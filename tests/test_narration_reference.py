@@ -238,3 +238,68 @@ async def test_nao_enfileira_narracao_invalida(
     assert manager.size("mkivideos") == 0
     assert registry.get("job-video-2") is None
     recuperar.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("motor, esperado", [
+    ("kling", "kling_avatar"),
+    ("infinitetalk", "infinite_talk"),
+])
+async def test_enfileira_motor_escolhido(
+    ambiente_enfileiramento, motor, esperado
+):
+    service, manager, registry, recuperar = (
+        ambiente_enfileiramento
+    )
+
+    legenda = (
+        f"Narracao: {ID}\n"
+        f"Motor: {motor}\n"
+        "Direcao: Sorriso natural.\n"
+        "Autorizar video: sim"
+    )
+
+    job = await service.submit_video_photo(
+        123, "job-motor-1",
+        "job-motor-1/input.jpg", legenda
+    )
+
+    assert job.dados == {
+        "narracao_job_id": ID,
+        "video_autorizado": True,
+        "motor_fala": esperado,
+        "direcao": "Sorriso natural.",
+    }
+
+    assert registry.get(job.id) is job
+    assert manager.size("mkivideos") == 1
+    assert await manager.get("mkivideos") is job
+    recuperar.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("complemento", [
+    "Motor: desconhecido\nAutorizar video: sim",
+    "Motor: kling\nMotor: infinitetalk\nAutorizar video: sim",
+    "Motor: infinitetalk",
+    "Motor: infinitetalk\nAutorizar video: nao",
+    "Motor: infinitetalk\nAutorizar video: sim\nFala: Nova fala",
+])
+async def test_bloqueia_motor_solicitacao_invalida(
+    ambiente_enfileiramento, complemento
+):
+    service, manager, registry, recuperar = (
+        ambiente_enfileiramento
+    )
+
+    legenda = f"Narracao: {ID}\n{complemento}"
+
+    with pytest.raises(NarrationReferenceError):
+        await service.submit_video_photo(
+            123, "job-motor-2",
+            "job-motor-2/input.jpg", legenda
+        )
+
+    assert manager.size("mkivideos") == 0
+    assert registry.get("job-motor-2") is None
+    recuperar.assert_not_awaited()

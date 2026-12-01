@@ -175,6 +175,39 @@ def parse_narration_reference(
     return referencia, autorizado, "\n".join(restantes)
 
 
+def parse_video_motor(text: str) -> tuple[str | None, str]:
+    """Extrai e valida o motor de video da legenda."""
+    motores = {
+        "kling": "kling_avatar",
+        "kling_avatar": "kling_avatar",
+        "infinitetalk": "infinite_talk",
+        "infinite_talk": "infinite_talk",
+    }
+
+    motor = None
+    restantes = []
+
+    for linha in text.splitlines():
+        chave, separador, valor = linha.partition(":")
+
+        if separador and chave.strip().casefold() == "motor":
+            if motor is not None:
+                raise NarrationReferenceError(
+                    "Campo Motor duplicado."
+                )
+
+            motor = motores.get(valor.strip().casefold())
+
+            if motor is None:
+                raise NarrationReferenceError(
+                    "Motor invalido. Use kling ou infinitetalk."
+                )
+        else:
+            restantes.append(linha)
+
+    return motor, "\n".join(restantes)
+
+
 class JobService:
     """Cria e enfileira trabalhos a partir das decisões do roteador."""
 
@@ -307,6 +340,11 @@ class JobService:
         dados: dict[str, str | bool] = {}
 
         if referencia is not None:
+            motor, legenda = parse_video_motor(legenda)
+
+            if motor is not None:
+                dados["motor_fala"] = motor
+
             await self._validar_reutilizacao(
                 chat_id,
                 referencia,
