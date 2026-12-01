@@ -1165,8 +1165,17 @@ class VideoWorker(BaseWorker):
             "Authorization": f"Bearer {kie_key}",
         }
 
+        from uuid import uuid4
+        from mimetypes import guess_type
+
+        upload_id = uuid4().hex
+        mime_type = (
+            guess_type(file_path.name)[0]
+            or "application/octet-stream"
+        )
+
         data = {
-            "uploadPath": "inemacabot/lipsync",
+            "uploadPath": f"inemacabot/lipsync/{upload_id}",
             "fileName": file_path.name,
         }
 
@@ -1178,7 +1187,7 @@ class VideoWorker(BaseWorker):
                     "file": (
                         file_path.name,
                         arquivo,
-                        "application/octet-stream",
+                        mime_type,
                     )
                 }
 
