@@ -1200,19 +1200,60 @@ class VideoWorker(BaseWorker):
 
         resposta.raise_for_status()
 
-        payload = resposta.json()
-
-        download_url = (
-            payload.get("data", {})
-            .get("downloadUrl")
-        )
-
-        if not download_url:
+        try:
+            payload = resposta.json()
+        except ValueError as exc:
             raise RuntimeError(
-                f"KIE não retornou downloadUrl: {payload}"
+                "KIE upload: resposta JSON invalida."
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise RuntimeError(
+                "KIE upload: resposta em formato invalido."
             )
 
-        return str(download_url)
+        if (
+            payload.get("success") is not True
+            or payload.get("code") != 200
+        ):
+            raise RuntimeError(
+                "KIE upload: operacao nao confirmada."
+            )
+
+        dados = payload.get("data")
+
+        if not isinstance(dados, dict):
+            raise RuntimeError(
+                "KIE upload: dados invalidos."
+            )
+
+        if dados.get("success") is False:
+            raise RuntimeError(
+                "KIE upload: falha interna."
+            )
+
+        download_url = dados.get("downloadUrl")
+
+        from urllib.parse import urlsplit
+
+        if not isinstance(download_url, str):
+            raise RuntimeError(
+                "KIE upload: URL ausente ou invalida."
+            )
+
+        url_validada = urlsplit(download_url)
+
+        if (
+            url_validada.scheme != "https"
+            or not url_validada.hostname
+            or url_validada.username is not None
+            or url_validada.password is not None
+        ):
+            raise RuntimeError(
+                "KIE upload: URL insegura."
+            )
+
+        return download_url
 
     async def _create_kie_kling_avatar_task(
         self,

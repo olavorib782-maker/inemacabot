@@ -17,6 +17,8 @@ def ambiente(monkeypatch):
 
     resposta = MagicMock()
     resposta.json.return_value = {
+        "success": True,
+        "code": 200,
         "data": {
             "downloadUrl": "https://example.test/arquivo"
         }
@@ -90,3 +92,63 @@ async def test_upload_inexistente(ambiente, tmp_path):
         )
 
     cliente.post.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [
+    None,
+    [],
+    {},
+    {"success": False, "code": 200},
+    {"success": True, "code": 500},
+    {"success": True, "code": 200, "data": None},
+    {"success": True, "code": 200, "data": {}},
+    {
+        "success": True,
+        "code": 200,
+        "data": {
+            "success": False,
+            "downloadUrl": "https://example.test/file"
+        }
+    },
+    *[
+        {
+            "success": True,
+            "code": 200,
+            "data": {"downloadUrl": url}
+        }
+        for url in (
+            None,
+            "",
+            123,
+            "http://example.test/file",
+            "https://",
+            "https://user:senha@example.test/file"
+        )
+    ],
+])
+async def test_upload_resposta_invalida(
+    ambiente, tmp_path, payload
+):
+    worker, cliente = ambiente
+    arquivo = tmp_path / "input.jpg"
+    arquivo.write_bytes(b"teste")
+
+    cliente.post.return_value.json.return_value = payload
+
+    with pytest.raises(RuntimeError, match="KIE upload"):
+        await worker._upload_kie_file(arquivo)
+
+
+@pytest.mark.asyncio
+async def test_upload_json_invalido(ambiente, tmp_path):
+    worker, cliente = ambiente
+    arquivo = tmp_path / "input.jpg"
+    arquivo.write_bytes(b"teste")
+
+    cliente.post.return_value.json.side_effect = ValueError(
+        "JSON invalido"
+    )
+
+    with pytest.raises(RuntimeError, match="JSON invalida"):
+        await worker._upload_kie_file(arquivo)
