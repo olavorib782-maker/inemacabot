@@ -140,3 +140,74 @@ async def test_motor_recupera_tarefa(worker, motor, tmp_path, monkeypatch):
 
     assert registro["state"] == "submitted"
     assert registro["task_id"] == "task-video-123"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("motor", [
+    "kling_avatar",
+    "infinitalk",
+])
+@pytest.mark.parametrize("arquivo_invalido", [
+    "input.jpg",
+    "voz.mp3",
+])
+async def test_motor_bloqueia_integridade(
+    worker, motor, arquivo_invalido,
+    tmp_path, monkeypatch
+):
+    imagem = tmp_path / "input.jpg"
+    audio = tmp_path / "voz.mp3"
+    saida = tmp_path / "video.mp4"
+
+    imagem.write_bytes(b"imagem-teste")
+    audio.write_bytes(b"audio-teste")
+
+    async def upload_simulado(arquivo):
+        if arquivo.name == arquivo_invalido:
+            raise RuntimeError(
+                "KIE integridade: arquivo remoto divergente."
+            )
+        return "https://example.com/" + arquivo.name
+
+    upload = AsyncMock(side_effect=upload_simulado)
+    criar = AsyncMock()
+    aguardar = AsyncMock()
+    baixar = AsyncMock()
+
+    monkeypatch.setattr(worker, "_upload_kie_file", upload)
+    monkeypatch.setattr(
+        worker, "_create_kie_" + motor + "_task", criar
+    )
+    monkeypatch.setattr(
+        worker, "_wait_kie_task_result", aguardar
+    )
+    monkeypatch.setattr(
+        worker, "_download_kie_result", baixar
+    )
+
+    gerar = getattr(worker, "_generate_kie_" + motor)
+
+    with pytest.raises(RuntimeError, match="integridade"):
+        await gerar(
+            imagem, audio, saida,
+            job_id="job-integridade",
+        )
+
+    criar.assert_not_awaited()
+    aguardar.assert_not_awaited()
+    baixar.assert_not_awaited()
+
+    guard = PaidTaskGuard(worker.paid_tasks_db_path)
+    registro = guard.consultar("job-integridade")
+
+    assert registro["state"] == "reserved"
+    assert registro["task_id"] is None
+
+    with pytest.raises(PaidTaskError):
+        await gerar(
+            imagem, audio, saida,
+            job_id="job-integridade",
+        )
+
+    criar.assert_not_awaited()
+    assert upload.await_count == 2

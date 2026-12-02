@@ -20,6 +20,7 @@ from workers.base_worker import BaseWorker
 from job_event_bus import JobEventBus
 from job_registry import JobRegistry
 from paid_task_guard import PaidTaskGuard, PaidTaskError
+from kie_integrity import assinatura_local, verificar_integridade
 
 
 logger = logging.getLogger(__name__)
@@ -1165,6 +1166,12 @@ class VideoWorker(BaseWorker):
             "Authorization": f"Bearer {kie_key}",
         }
 
+        integridade = None
+        if file_path.suffix.lower() in ('.jpg', '.jpeg', '.mp3'):
+            integridade = await asyncio.to_thread(
+                assinatura_local, file_path
+            )
+
         from uuid import uuid4
         from mimetypes import guess_type
 
@@ -1251,6 +1258,14 @@ class VideoWorker(BaseWorker):
         ):
             raise RuntimeError(
                 "KIE upload: URL insegura."
+            )
+
+        if integridade is not None:
+            await verificar_integridade(
+                download_url, *integridade
+            )
+            logger.info(
+                'KIE upload: integridade SHA256 confirmada.'
             )
 
         return download_url

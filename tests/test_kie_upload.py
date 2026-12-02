@@ -36,6 +36,11 @@ def ambiente(monkeypatch):
         lambda **kwargs: contexto,
     )
 
+    monkeypatch.setattr(
+        "workers.video_worker.verificar_integridade",
+        AsyncMock(),
+    )
+
     return worker, cliente
 
 
@@ -152,3 +157,53 @@ async def test_upload_json_invalido(ambiente, tmp_path):
 
     with pytest.raises(RuntimeError, match="JSON invalida"):
         await worker._upload_kie_file(arquivo)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extensao", [
+    ".jpg", ".jpeg", ".mp3", ".png", ".mp4",
+])
+async def test_upload_verifica_integridade(
+    ambiente, tmp_path, extensao
+):
+    import hashlib
+    from workers import video_worker
+
+    worker, cliente = ambiente
+    arquivo = tmp_path / ("teste" + extensao)
+    conteudo = b"arquivo-integridade-teste"
+    arquivo.write_bytes(conteudo)
+
+    url = await worker._upload_kie_file(arquivo)
+
+    verificar = video_worker.verificar_integridade
+
+    if extensao in (".jpg", ".jpeg", ".mp3"):
+        verificar.assert_awaited_once_with(
+            url,
+            len(conteudo),
+            hashlib.sha256(conteudo).hexdigest(),
+        )
+    else:
+        verificar.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_upload_rejeita_integridade(
+    ambiente, tmp_path
+):
+    from workers import video_worker
+
+    worker, cliente = ambiente
+    arquivo = tmp_path / "teste.jpg"
+    arquivo.write_bytes(b"imagem-teste")
+
+    video_worker.verificar_integridade.side_effect = (
+        RuntimeError("KIE integridade: arquivo divergente.")
+    )
+
+    with pytest.raises(RuntimeError, match="integridade"):
+        await worker._upload_kie_file(arquivo)
+
+    cliente.post.assert_awaited_once()
+    video_worker.verificar_integridade.assert_awaited_once()
