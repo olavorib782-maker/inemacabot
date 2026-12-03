@@ -75,6 +75,46 @@ class KieClient:
 
         return dados
 
+    async def consultar_saldo(self) -> float:
+        """Consulta creditos sem criar tarefas."""
+        import math
+
+        try:
+            async with asyncio.timeout(35):
+                async with httpx.AsyncClient(
+                    timeout=30.0,
+                    follow_redirects=False,
+                ) as client:
+                    resposta = await client.get(
+                        "https://api.kie.ai/api/v1/chat/credit",
+                        headers=self._headers(),
+                    )
+
+                resposta.raise_for_status()
+                payload = resposta.json()
+
+        except (httpx.HTTPError, ValueError, TimeoutError):
+            raise KieError(
+                "Falha na consulta de saldo KIE."
+            ) from None
+
+        if not isinstance(payload, dict):
+            raise KieError("Resposta de saldo invalida.")
+
+        if payload.get("code") != 200:
+            raise KieError("Consulta de saldo nao confirmada.")
+
+        saldo = payload.get("data")
+
+        if (
+            type(saldo) not in (int, float)
+            or saldo < 0
+            or not math.isfinite(saldo)
+        ):
+            raise KieError("Saldo KIE invalido.")
+
+        return float(saldo)
+
     async def criar_tarefa(
         self,
         modelo: str,

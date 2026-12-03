@@ -209,3 +209,138 @@ def test_download_invalido(
 
     assert not destino.exists()
     assert not (tmp_path / "audio.mp3.part").exists()
+
+
+@pytest.mark.parametrize("saldo", [228.92, 0, 100])
+def test_consultar_saldo_valido(cliente, monkeypatch, saldo):
+    chamadas = []
+
+    def handler(request):
+        chamadas.append(request)
+        assert request.method == "GET"
+        assert str(request.url) == (
+            "https://api.kie.ai/api/v1/chat/credit"
+        )
+        assert request.headers["Authorization"] == (
+            "Bearer chave-ficticia"
+        )
+        return httpx.Response(
+            200, json={"code": 200, "data": saldo}
+        )
+
+    simular_http(monkeypatch, handler)
+    resultado = asyncio.run(cliente.consultar_saldo())
+
+    assert resultado == float(saldo)
+    assert isinstance(resultado, float)
+    assert len(chamadas) == 1
+
+
+@pytest.mark.parametrize("payload", [
+    {"code": 200, "data": -1},
+    {"code": 200, "data": True},
+    {"code": 200, "data": False},
+    {"code": 200, "data": "228.92"},
+    {"code": 200, "data": None},
+    {"code": 200, "data": {}},
+    {"code": 200, "data": []},
+    {"code": 200},
+    {"code": 500, "data": 228.92},
+    {"data": 228.92},
+    [],
+    None,
+])
+def test_consultar_saldo_invalido(
+    cliente, monkeypatch, payload
+):
+    def handler(request):
+        return httpx.Response(200, json=payload)
+
+    simular_http(monkeypatch, handler)
+
+    with pytest.raises(KieError):
+        asyncio.run(cliente.consultar_saldo())
+
+
+@pytest.mark.parametrize("status", [
+    401, 403, 429, 500, 503, 302
+])
+def test_saldo_erro_http(cliente, monkeypatch, status):
+    chamadas = []
+
+    def handler(request):
+        chamadas.append(request)
+        return httpx.Response(
+            status,
+            headers={"Location": "https://example.com"},
+        )
+
+    simular_http(monkeypatch, handler)
+
+    with pytest.raises(KieError):
+        asyncio.run(cliente.consultar_saldo())
+
+    assert len(chamadas) == 1
+
+
+@pytest.mark.parametrize("erro", [
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.ReadTimeout,
+])
+def test_saldo_falha_conexao(cliente, monkeypatch, erro):
+    chamadas = []
+
+    def handler(request):
+        chamadas.append(request)
+        raise erro("Falha simulada", request=request)
+
+    simular_http(monkeypatch, handler)
+
+    with pytest.raises(KieError):
+        asyncio.run(cliente.consultar_saldo())
+
+    assert len(chamadas) == 1
+
+
+@pytest.mark.parametrize("conteudo", [
+    b"json-invalido",
+    b'{"code":200,"data":NaN}',
+    b'{"code":200,"data":Infinity}',
+    b'{"code":200,"data":-Infinity}',
+])
+def test_saldo_conteudo_invalido(
+    cliente, monkeypatch, conteudo
+):
+    def handler(request):
+        return httpx.Response(200, content=conteudo)
+
+    simular_http(monkeypatch, handler)
+
+    with pytest.raises(KieError):
+        asyncio.run(cliente.consultar_saldo())
+
+
+def test_saldo_timeout_total(cliente, monkeypatch):
+    timeout_original = asyncio.timeout
+    limites = []
+
+    def timeout_curto(segundos):
+        limites.append(segundos)
+        return timeout_original(0.01)
+
+    async def handler(request):
+        await asyncio.sleep(1)
+        return httpx.Response(
+            200, json={"code": 200, "data": 228.92}
+        )
+
+    simular_http(monkeypatch, handler)
+    monkeypatch.setattr(asyncio, "timeout", timeout_curto)
+
+    with pytest.raises(
+        KieError, match="Falha na consulta de saldo KIE"
+    ):
+        asyncio.run(cliente.consultar_saldo())
+
+    assert limites == [35]
