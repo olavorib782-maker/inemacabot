@@ -324,6 +324,39 @@ class KieHealth:
             with conn:
                 conn.execute("BEGIN IMMEDIATE")
 
+
+                banco_financeiro = conn.execute(
+                    """
+                    SELECT 1 FROM sqlite_master
+                    WHERE type = 'table'
+                      AND name = 'paid_tasks'
+                    """
+                ).fetchone()
+
+                if banco_financeiro:
+                    existente = conn.execute(
+                        """
+                        SELECT 1 FROM paid_tasks
+                        WHERE job_id = ?
+                        """,
+                        (job_id,),
+                    ).fetchone()
+
+                    if existente:
+                        return False
+
+                autorizado = conn.execute(
+                    """
+                    SELECT 1 FROM motor_circuit
+                    WHERE probe_job_id = ?
+                      AND state = 'half_open'
+                    """,
+                    (job_id,),
+                ).fetchone()
+
+                if autorizado:
+                    return False
+
                 cursor = conn.execute(
                     """
                     UPDATE motor_circuit
