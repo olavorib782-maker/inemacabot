@@ -16,6 +16,7 @@ from telegram.ext import (
     Application,
     ApplicationBuilder,
     CommandHandler,
+    CallbackQueryHandler,
     ContextTypes,
     MessageHandler,
     filters,
@@ -39,6 +40,7 @@ from job_service import (
 )
 from leadsheet_builder import LeadsheetBuilder, LeadsheetValidationError
 from queue_manager import QueueManager
+from painel import renderizar_painel, teclado_painel
 from router import Router
 from skill_loader import SkillLoader
 from sqlite_job_store import SQLiteJobStore
@@ -143,7 +145,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await message.reply_text(
             "Envie uma mensagem para falar com o assistente. "
             "Use /limpar para apagar o contexto da conversa e /status para "
-            "consultar os trabalhos."
+            "consultar os trabalhos. Use /painel para abrir a central de operacoes."
         )
 
 
@@ -159,6 +161,74 @@ async def clear_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     message = update.effective_message
     if message is not None:
         await message.reply_text("O contexto da conversa foi apagado.")
+
+
+
+def _painel_autorizado(update, services):
+    chat = update.effective_chat
+
+    return (
+        _is_authorized(update, services)
+        and chat is not None
+        and chat.type == "private"
+    )
+
+
+async def painel_command(update, context):
+    services = _services(context)
+
+    if not _painel_autorizado(update, services):
+        return
+
+    message = update.effective_message
+
+    if message is not None:
+        texto = await renderizar_painel(services)
+
+        await message.reply_text(
+            texto,
+            reply_markup=teclado_painel(),
+        )
+
+
+async def painel_callback(update, context):
+    services = _services(context)
+    query = update.callback_query
+
+    if query is None:
+        return
+
+    if not _painel_autorizado(update, services):
+        await query.answer("Acesso nao autorizado.")
+        return
+
+    secoes = {
+        "inicio", "motores", "saldo",
+        "filas", "producoes", "financeiro",
+    }
+
+    secao = (query.data or "").removeprefix("painel:")
+
+    if secao not in secoes:
+        await query.answer("Opcao invalida.")
+        return
+
+    await query.answer()
+
+    texto = await renderizar_painel(services, secao)
+    teclado = teclado_painel()
+
+    if (
+        query.message is not None
+        and getattr(query.message, "text", None) == texto
+        and getattr(query.message, "reply_markup", None) == teclado
+    ):
+        return
+
+    await query.edit_message_text(
+        texto,
+        reply_markup=teclado,
+    )
 
 
 async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -527,6 +597,10 @@ def create_application(settings: Settings) -> Application:
     application.add_handler(CommandHandler("ajuda", help_command))
     application.add_handler(CommandHandler("limpar", clear_command))
     application.add_handler(CommandHandler("status", status_command))
+    application.add_handler(CommandHandler("painel", painel_command))
+    application.add_handler(CallbackQueryHandler(
+        painel_callback, pattern=r"^painel:"
+    ))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_message))
     application.add_handler(MessageHandler(filters.PHOTO, photo_message))
     application.add_handler(MessageHandler(filters.Document.ALL, document_message))
