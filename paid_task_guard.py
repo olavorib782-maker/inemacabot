@@ -133,6 +133,63 @@ class PaidTaskGuard:
             return dict(registro) if registro else None
 
 
+
+    def marcar_inconclusiva(
+        self, job_id: str, modelo: str
+    ) -> bool:
+        """Identifica uma reserva de envio inconclusivo."""
+
+        from contextlib import closing
+
+        for valor in (job_id, modelo):
+            if not isinstance(valor, str) or not valor.strip():
+                raise ValueError("Identificacao invalida.")
+
+        try:
+            with closing(sqlite3.connect(self.db_path)) as conn:
+                with conn:
+                    conn.execute("BEGIN IMMEDIATE")
+
+                    registro = conn.execute(
+                        """
+                        SELECT model, state, task_id
+                        FROM paid_tasks
+                        WHERE job_id = ?
+                        """,
+                        (job_id,),
+                    ).fetchone()
+
+                    if registro == (
+                        modelo, "inconclusive", None
+                    ):
+                        return True
+
+                    if registro != (
+                        modelo, "reserved", None
+                    ):
+                        return False
+
+                    cursor = conn.execute(
+                        """
+                        UPDATE paid_tasks
+                        SET state = 'inconclusive'
+                        WHERE job_id = ?
+                          AND model = ?
+                          AND state = 'reserved'
+                          AND task_id IS NULL
+                        """,
+                        (job_id, modelo),
+                    )
+
+                    return cursor.rowcount == 1
+
+        except sqlite3.Error as erro:
+            raise PaidTaskError(
+                "Falha no registro inconclusivo. "
+                "Novo envio bloqueado."
+            ) from erro
+
+
     def reservar_com_circuito(
         self, job_id: str, modelo: str
     ):
@@ -242,7 +299,10 @@ class PaidTaskGuard:
                     if registro == (modelo, "submitted", task_id):
                         return
 
-                    if registro != (modelo, "reserved", None):
+                    if registro not in (
+                        (modelo, "reserved", None),
+                        (modelo, "inconclusive", None),
+                    ):
                         raise PaidTaskError(
                             "Reserva incompatível."
                         )
@@ -318,7 +378,8 @@ class PaidTaskGuard:
                         SET task_id = ?, state = 'submitted'
                         WHERE job_id = ?
                           AND model = ?
-                          AND state = 'reserved'
+                          AND state IN ('reserved', 'inconclusive')
+                          AND task_id IS NULL
                         """,
                         (task_id, job_id, modelo),
                     )

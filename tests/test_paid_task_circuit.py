@@ -684,3 +684,451 @@ def test_disputa_autorizacao_reserva(
     else:
         assert circuito["state"] == "open"
         assert guard.consultar("job-1")["model"] == OUTRO
+
+
+def test_cancelamento_sem_reserva(
+    bloqueado, monkeypatch
+):
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    anterior = health.consultar_circuito(MODELO)
+
+    assert health.autorizar_reavaliacao(
+        MODELO, "job-1"
+    )
+
+    assert health.cancelar_reavaliacao_nao_iniciada(
+        MODELO, "job-1"
+    )
+
+    atual = health.consultar_circuito(MODELO)
+
+    assert atual["state"] == "open"
+    assert atual["level"] == anterior["level"]
+    assert atual["blocked_until"] == anterior["blocked_until"]
+    assert atual["probe_job_id"] is None
+    assert atual["probe_task_id"] is None
+    assert atual["reavaliacao_disponivel"]
+    assert guard.consultar("job-1") is None
+
+
+@pytest.mark.parametrize("submetido", [False, True])
+def test_cancelamento_com_reserva(
+    bloqueado, monkeypatch, submetido
+):
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(
+        MODELO, "job-1"
+    )
+
+    guard.reservar_com_circuito("job-1", MODELO)
+
+    if submetido:
+        guard.registrar_task_id_com_circuito(
+            "job-1", MODELO, "task-1"
+        )
+
+    assert not health.cancelar_reavaliacao_nao_iniciada(
+        MODELO, "job-1"
+    )
+
+    assert health.consultar_circuito(
+        MODELO
+    )["state"] == "half_open"
+
+    assert guard.consultar("job-1") is not None
+
+
+@pytest.mark.parametrize("motor, job", [
+    (MODELO, "job-incorreto"),
+    (OUTRO, "job-1"),
+])
+def test_cancelamento_identificacao_incorreta(
+    bloqueado, monkeypatch, motor, job
+):
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(
+        MODELO, "job-1"
+    )
+
+    assert not health.cancelar_reavaliacao_nao_iniciada(
+        motor, job
+    )
+
+    assert health.consultar_circuito(
+        MODELO
+    )["state"] == "half_open"
+
+
+def test_cancelamento_task_vinculada(
+    bloqueado, monkeypatch
+):
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(
+        MODELO, "job-1"
+    )
+
+    assert health.vincular_task_reavaliacao(
+        MODELO, "job-1", "task-1"
+    )
+
+    assert not health.cancelar_reavaliacao_nao_iniciada(
+        MODELO, "job-1"
+    )
+
+
+def test_cancelamento_sem_tabela_financeira(
+    tmp_path, monkeypatch
+):
+    health = KieHealth(tmp_path / "isolado.db")
+    monkeypatch.setattr("time.time", lambda: 1000000)
+
+    for i in range(2):
+        health.registrar_resultado(
+            f"falha-{i}", MODELO, "fail", "500"
+        )
+
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(
+        MODELO, "job-1"
+    )
+
+    assert not health.cancelar_reavaliacao_nao_iniciada(
+        MODELO, "job-1"
+    )
+
+
+def test_disputa_cancelamento_reserva(
+    bloqueado, monkeypatch
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(
+        MODELO, "job-1"
+    )
+
+    barreira = Barrier(2)
+
+    def cancelar():
+        barreira.wait(timeout=10)
+        return health.cancelar_reavaliacao_nao_iniciada(
+            MODELO, "job-1"
+        )
+
+    def reservar():
+        barreira.wait(timeout=10)
+        try:
+            guard.reservar_com_circuito("job-1", MODELO)
+            return True
+        except PaidTaskError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        a = executor.submit(cancelar)
+        b = executor.submit(reservar)
+        cancelado = a.result(timeout=15)
+        reservado = b.result(timeout=15)
+
+    assert cancelado != reservado
+
+    circuito = health.consultar_circuito(MODELO)
+
+    if cancelado:
+        assert circuito["state"] == "open"
+        assert guard.consultar("job-1") is None
+    else:
+        assert circuito["state"] == "half_open"
+        assert guard.consultar("job-1") is not None
+
+
+def test_cancelamento_repetido(bloqueado, monkeypatch):
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(MODELO, "job-1")
+    assert health.cancelar_reavaliacao_nao_iniciada(
+        MODELO, "job-1"
+    )
+    assert not health.cancelar_reavaliacao_nao_iniciada(
+        MODELO, "job-1"
+    )
+
+
+def test_cancelamento_persistente(bloqueado, monkeypatch):
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(MODELO, "job-1")
+    assert health.cancelar_reavaliacao_nao_iniciada(
+        MODELO, "job-1"
+    )
+
+    recuperado = KieHealth(health.db_path)
+    circuito = recuperado.consultar_circuito(MODELO)
+
+    assert circuito["state"] == "open"
+    assert circuito["probe_job_id"] is None
+    assert circuito["probe_task_id"] is None
+    assert circuito["reavaliacao_disponivel"]
+
+
+def test_nova_autorizacao_apos_cancelamento(
+    bloqueado, monkeypatch
+):
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(MODELO, "job-1")
+    assert health.cancelar_reavaliacao_nao_iniciada(
+        MODELO, "job-1"
+    )
+    assert health.autorizar_reavaliacao(MODELO, "job-2")
+    assert not health.cancelar_reavaliacao_nao_iniciada(
+        MODELO, "job-1"
+    )
+
+    guard.reservar_com_circuito("job-2", MODELO)
+    assert guard.consultar("job-2")["state"] == "reserved"
+
+
+def test_cancelamento_banco_indisponivel(
+    bloqueado, monkeypatch
+):
+    import sqlite3
+
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(MODELO, "job-1")
+
+    def indisponivel(*args, **kwargs):
+        raise sqlite3.OperationalError("Banco indisponivel")
+
+    with monkeypatch.context() as m:
+        m.setattr(sqlite3, "connect", indisponivel)
+
+        with pytest.raises(sqlite3.OperationalError):
+            health.cancelar_reavaliacao_nao_iniciada(
+                MODELO, "job-1"
+            )
+
+    circuito = health.consultar_circuito(MODELO)
+    assert circuito["state"] == "half_open"
+    assert circuito["probe_job_id"] == "job-1"
+
+
+def test_marcar_reserva_inconclusiva(sistema):
+    guard, health = sistema
+    guard.reservar_com_circuito("job-1", MODELO)
+
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+
+    registro = guard.consultar("job-1")
+    assert registro["state"] == "inconclusive"
+    assert registro["task_id"] is None
+    assert registro["model"] == MODELO
+
+
+def test_inconclusiva_idempotente(sistema):
+    guard, health = sistema
+    guard.reservar_com_circuito("job-1", MODELO)
+
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+
+
+def test_inconclusiva_sem_reserva(sistema):
+    guard, health = sistema
+
+    assert not guard.marcar_inconclusiva("job-1", MODELO)
+    assert guard.consultar("job-1") is None
+
+
+def test_inconclusiva_motor_incorreto(sistema):
+    guard, health = sistema
+    guard.reservar_com_circuito("job-1", MODELO)
+
+    assert not guard.marcar_inconclusiva("job-1", OUTRO)
+    assert guard.consultar("job-1")["state"] == "reserved"
+
+
+def test_inconclusiva_preserva_task_id(sistema):
+    guard, health = sistema
+    guard.reservar_com_circuito("job-1", MODELO)
+    guard.registrar_task_id_com_circuito(
+        "job-1", MODELO, "task-1"
+    )
+
+    assert not guard.marcar_inconclusiva("job-1", MODELO)
+
+    registro = guard.consultar("job-1")
+    assert registro["state"] == "submitted"
+    assert registro["task_id"] == "task-1"
+
+
+def test_inconclusiva_bloqueia_reenvio(sistema):
+    guard, health = sistema
+    guard.reservar_com_circuito("job-1", MODELO)
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+
+    with pytest.raises(PaidTaskError):
+        guard.reservar_com_circuito("job-1", MODELO)
+
+    with pytest.raises(PaidTaskError):
+        guard.reservar("job-1", MODELO)
+
+
+def test_inconclusiva_persistente(sistema):
+    guard, health = sistema
+    guard.reservar_com_circuito("job-1", MODELO)
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+
+    recuperado = PaidTaskGuard(guard.db_path)
+
+    assert recuperado.consultar(
+        "job-1"
+    )["state"] == "inconclusive"
+
+
+def test_inconclusiva_preserva_reavaliacao(
+    bloqueado, monkeypatch
+):
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(MODELO, "job-1")
+    guard.reservar_com_circuito("job-1", MODELO)
+
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+
+    assert not health.cancelar_reavaliacao_nao_iniciada(
+        MODELO, "job-1"
+    )
+
+    circuito = health.consultar_circuito(MODELO)
+    assert circuito["state"] == "half_open"
+    assert circuito["probe_job_id"] == "job-1"
+    assert circuito["probe_task_id"] is None
+
+    with pytest.raises(PaidTaskError):
+        guard.reservar_com_circuito("job-2", MODELO)
+
+
+def test_recuperar_inconclusiva(sistema):
+    guard, health = sistema
+    guard.reservar_com_circuito("job-1", MODELO)
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+
+    guard.registrar_task_id_com_circuito(
+        "job-1", MODELO, "task-1"
+    )
+
+    registro = guard.consultar("job-1")
+    assert registro["state"] == "submitted"
+    assert registro["task_id"] == "task-1"
+
+
+def test_recuperacao_inconclusiva_repetida(sistema):
+    guard, health = sistema
+    guard.reservar_com_circuito("job-1", MODELO)
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+
+    for _ in range(2):
+        guard.registrar_task_id_com_circuito(
+            "job-1", MODELO, "task-1"
+        )
+
+    assert guard.consultar("job-1")["task_id"] == "task-1"
+
+
+def test_recuperacao_inconclusiva_motor_errado(sistema):
+    guard, health = sistema
+    guard.reservar_com_circuito("job-1", MODELO)
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+
+    with pytest.raises(PaidTaskError):
+        guard.registrar_task_id_com_circuito(
+            "job-1", OUTRO, "task-1"
+        )
+
+    assert guard.consultar("job-1")["state"] == "inconclusive"
+
+
+def test_recuperacao_inconclusiva_task_duplicada(sistema):
+    guard, health = sistema
+
+    guard.reservar_com_circuito("job-1", MODELO)
+    guard.registrar_task_id_com_circuito(
+        "job-1", MODELO, "task-1"
+    )
+
+    guard.reservar_com_circuito("job-2", MODELO)
+    assert guard.marcar_inconclusiva("job-2", MODELO)
+
+    with pytest.raises(PaidTaskError):
+        guard.registrar_task_id_com_circuito(
+            "job-2", MODELO, "task-1"
+        )
+
+    registro = guard.consultar("job-2")
+    assert registro["state"] == "inconclusive"
+    assert registro["task_id"] is None
+
+
+def test_recuperacao_inconclusiva_reavaliacao(
+    bloqueado, monkeypatch
+):
+    guard, health = bloqueado
+    monkeypatch.setattr("time.time", lambda: 1000601)
+
+    assert health.autorizar_reavaliacao(MODELO, "job-1")
+    guard.reservar_com_circuito("job-1", MODELO)
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+
+    guard.registrar_task_id_com_circuito(
+        "job-1", MODELO, "task-1"
+    )
+
+    circuito = health.consultar_circuito(MODELO)
+    assert circuito["state"] == "half_open"
+    assert circuito["probe_job_id"] == "job-1"
+    assert circuito["probe_task_id"] == "task-1"
+
+    assert guard.consultar("job-1")["state"] == "submitted"
+
+    assert health.registrar_resultado(
+        "task-1", MODELO, "success"
+    )
+
+    circuito = health.consultar_circuito(MODELO)
+    assert circuito["state"] == "closed"
+    assert circuito["level"] == 0
+
+
+def test_recuperacao_inconclusiva_persistente(sistema):
+    guard, health = sistema
+    guard.reservar_com_circuito("job-1", MODELO)
+    assert guard.marcar_inconclusiva("job-1", MODELO)
+
+    recuperado = PaidTaskGuard(guard.db_path)
+    recuperado.registrar_task_id_com_circuito(
+        "job-1", MODELO, "task-1"
+    )
+
+    confirmado = PaidTaskGuard(guard.db_path)
+    registro = confirmado.consultar("job-1")
+
+    assert registro["state"] == "submitted"
+    assert registro["task_id"] == "task-1"

@@ -374,6 +374,59 @@ class KieHealth:
                 return cursor.rowcount == 1
 
 
+
+    def cancelar_reavaliacao_nao_iniciada(
+        self, modelo: str, job_id: str
+    ) -> bool:
+        """Cancela somente uma autorizacao sem reserva."""
+
+        for valor in (modelo, job_id):
+            if not isinstance(valor, str) or not valor.strip():
+                raise ValueError("Identificacao invalida.")
+
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+
+                tabela = conn.execute(
+                    """
+                    SELECT 1 FROM sqlite_master
+                    WHERE type = 'table'
+                      AND name = 'paid_tasks'
+                    """
+                ).fetchone()
+
+                if not tabela:
+                    return False
+
+                reserva = conn.execute(
+                    """
+                    SELECT 1 FROM paid_tasks
+                    WHERE job_id = ?
+                    """,
+                    (job_id,),
+                ).fetchone()
+
+                if reserva:
+                    return False
+
+                cursor = conn.execute(
+                    """
+                    UPDATE motor_circuit
+                    SET state = 'open',
+                        probe_job_id = NULL,
+                        probe_task_id = NULL
+                    WHERE model = ?
+                      AND state = 'half_open'
+                      AND probe_job_id = ?
+                      AND probe_task_id IS NULL
+                    """,
+                    (modelo, job_id),
+                )
+
+                return cursor.rowcount == 1
+
+
     def vincular_task_reavaliacao(
         self, modelo: str, job_id: str, task_id: str
     ) -> bool:
