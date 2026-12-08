@@ -200,7 +200,7 @@ async def test_motor_bloqueia_integridade(
     guard = PaidTaskGuard(worker.paid_tasks_db_path)
     registro = guard.consultar("job-integridade")
 
-    assert registro["state"] == "reserved"
+    assert registro["state"] == "inconclusive"
     assert registro["task_id"] is None
 
     with pytest.raises(PaidTaskError):

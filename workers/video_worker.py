@@ -20,6 +20,7 @@ from workers.base_worker import BaseWorker
 from job_event_bus import JobEventBus
 from job_registry import JobRegistry
 from paid_task_guard import PaidTaskGuard, PaidTaskError
+from kie_health import KieHealth
 from kie_integrity import assinatura_local, verificar_integridade
 
 
@@ -1478,6 +1479,8 @@ class VideoWorker(BaseWorker):
         task_id: str,
         timeout_s: float = 900.0,
         interval_s: float = 5.0,
+        *,
+        modelo: str | None = None,
     ) -> str:
         """Aguarda uma tarefa KIE e retorna a primeira URL gerada."""
 
@@ -1507,7 +1510,32 @@ class VideoWorker(BaseWorker):
 
                 payload = resposta.json()
                 data = payload.get("data", {})
+                if modelo is not None:
+                    if (
+                        payload.get("code") != 200
+                        or not isinstance(data, dict)
+                        or data.get("taskId") != task_id
+                        or data.get("model") != modelo
+                    ):
+                        raise RuntimeError(
+                            "Resposta KIE invalida ou tarefa divergente."
+                        )
+
                 state = data.get("state")
+
+                if modelo is not None and state in ("success", "fail"):
+                    if self.paid_tasks_db_path is None:
+                        raise PaidTaskError(
+                            "Monitoramento financeiro indisponivel."
+                        )
+
+                    health = KieHealth(self.paid_tasks_db_path)
+                    health.registrar_resultado(
+                        task_id,
+                        modelo,
+                        state,
+                        data.get("failCode") if state == "fail" else None,
+                    )
 
                 if state == "success":
                     response = data.get("response") or {}
@@ -1524,7 +1552,7 @@ class VideoWorker(BaseWorker):
 
                     if not urls:
                         raise RuntimeError(
-                            f"KIE concluiu sem resultUrls: {payload}"
+                            "KIE concluiu sem resultUrls."
                         )
 
                     return str(urls[0])
@@ -1533,8 +1561,7 @@ class VideoWorker(BaseWorker):
                     raise RuntimeError(
                         "KIE falhou. "
                         f"taskId={task_id} "
-                        f"failMsg={data.get('failMsg')} "
-                        f"payload={payload}"
+                        f"failCode={data.get('failCode')}"
                     )
 
                 agora = asyncio.get_running_loop().time()
@@ -1675,11 +1702,22 @@ class VideoWorker(BaseWorker):
                 "Reserva pendente. Novo envio bloqueado."
             )
 
-        guard.reservar(job_id, modelo)
+        guard.reservar_com_circuito(job_id, modelo)
 
-        task_id = await criar_tarefa()
+        try:
+            task_id = await criar_tarefa()
 
-        guard.registrar_task_id(job_id, task_id)
+            guard.registrar_task_id_com_circuito(
+                job_id, modelo, task_id
+            )
+
+        except (Exception, asyncio.CancelledError):
+            try:
+                guard.marcar_inconclusiva(job_id, modelo)
+            except Exception:
+                # A reserva original continua protegida.
+                pass
+            raise
 
         return task_id
 
@@ -1715,9 +1753,15 @@ class VideoWorker(BaseWorker):
         else:
             task_id = await criar_tarefa()
 
+        monitoramento = (
+            {"modelo": "kling/ai-avatar-standard"}
+            if job_id is not None else {}
+        )
+
         result_url = await self._wait_kie_task_result(
             task_id,
             timeout_s=1800.0,
+            **monitoramento,
         )
 
         return await self._download_kie_result(
@@ -1759,8 +1803,14 @@ class VideoWorker(BaseWorker):
         else:
             task_id = await criar_tarefa()
 
+        monitoramento = (
+            {"modelo": "infinitalk/from-audio"}
+            if job_id is not None else {}
+        )
+
         result_url = await self._wait_kie_task_result(
-            task_id
+            task_id,
+            **monitoramento,
         )
 
         return await self._download_kie_result(
