@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from kokoro_service import gerar_narracao_kokoro
 
 from agent_runner import AgentRunner
 from artifact_store import ArtifactStore
@@ -49,6 +51,8 @@ class NarrationResult:
     aprovado: bool = True
     observacao: str = ""
     task_id: str | None = None
+    original_path: Path | None = None
+    studio_path: Path | None = None
 
 
 class NarrationService:
@@ -72,7 +76,11 @@ class NarrationService:
         job: Job,
         resposta: str,
         voz: str = "pt-BR-AntonioNeural",
+        motor: str = "edge_tts",
     ) -> NarrationResult:
+
+        if motor not in ("edge_tts", "kokoro"):
+            raise ValueError("Motor de narracao invalido.")
 
         alvo = extrair_duracao(job.descricao)
 
@@ -109,18 +117,38 @@ class NarrationService:
 
                     temporario.unlink(missing_ok=True)
 
-                    await gerar_voz(
-                        texto=texto,
-                        output_path=temporario,
-                        voz=voz,
-                    )
+                    original_path = None
+                    studio_path = None
 
-                    duracao = await medir_duracao(temporario)
+                    if motor == "kokoro":
+                        with TemporaryDirectory(
+                            prefix=".kokoro-revisao-",
+                            dir=audio_path.parent,
+                        ) as pasta:
+                            resultado = await gerar_narracao_kokoro(
+                                texto, Path(pasta)
+                            )
+                            duracao = resultado["duracao_real"]
+                            aprovado, acao = validar_duracao(duracao, alvo)
 
-                    aprovado, acao = validar_duracao(
-                        duracao,
-                        alvo,
-                    )
+                            if aprovado:
+                                original_path = audio_path.with_name(
+                                    "narracao-kokoro-original.wav"
+                                )
+                                studio_path = audio_path.with_name(
+                                    "narracao-kokoro-studio.wav"
+                                )
+                                resultado["original"].replace(original_path)
+                                resultado["studio"].replace(studio_path)
+                                resultado["mp3"].replace(temporario)
+                    else:
+                        await gerar_voz(
+                            texto=texto,
+                            output_path=temporario,
+                            voz=voz,
+                        )
+                        duracao = await medir_duracao(temporario)
+                        aprovado, acao = validar_duracao(duracao, alvo)
 
                     palavras = contar_palavras(texto)
 
@@ -148,6 +176,9 @@ class NarrationService:
                             duracao_real=duracao,
                             duracao_alvo=alvo,
                             tentativas=tentativa,
+                            motor=motor,
+                            original_path=original_path,
+                            studio_path=studio_path,
                         )
 
                     motivo = (

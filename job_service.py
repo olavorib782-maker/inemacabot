@@ -253,6 +253,18 @@ class JobService:
                 )
             ) else {
                 "gerar_audio": True,
+                "motor_voz": "kokoro",
+                "voz": "pm_alex",
+            } if (
+                decision.skill == "texto_avatar"
+                and message.casefold().startswith(
+                    ("texto avatar com voz alex ",
+                     "crie um texto avatar com voz alex ",
+                     "texto avatar com kokoro ",
+                     "crie um texto avatar com kokoro ")
+                )
+            ) else {
+                "gerar_audio": True,
             } if (
                 decision.skill == "texto_avatar"
                 and message.casefold().startswith(

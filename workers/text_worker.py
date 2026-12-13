@@ -175,6 +175,12 @@ class TextWorker(BaseWorker):
                 autorizado=True,
                 voz=VOZ_BRIAN,
             )
+        elif job.dados.get("motor_voz") == "kokoro":
+            narracao = await service.preparar(
+                job=job,
+                resposta=resposta,
+                motor="kokoro",
+            )
         else:
             narracao = await service.preparar(
                 job=job,
@@ -190,6 +196,24 @@ class TextWorker(BaseWorker):
                 media_type="audio/mpeg",
             )
         )
+
+        if narracao.motor == "kokoro":
+            for arquivo in (narracao.original_path, narracao.studio_path):
+                if arquivo is not None:
+                    relativo, caminho = self.artifact_store.job_path(
+                        job.id, arquivo.name
+                    )
+                    if not caminho.is_file():
+                        raise RuntimeError("Arquivo WAV indisponivel.")
+
+                    job.artifacts.append(
+                        JobArtifact(
+                            role="output",
+                            relative_path=relativo,
+                            filename=arquivo.name,
+                            media_type="audio/wav",
+                        )
+                    )
 
         job.dados["narracao"] = narracao.texto
         job.dados["duracao_real"] = narracao.duracao_real

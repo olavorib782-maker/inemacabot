@@ -57,6 +57,42 @@ class ResultNotifier:
             self._build_document_caption(job),
         )
 
+        if (
+            job.skill == "texto_avatar"
+            and job.dados.get("motor_voz") == "kokoro"
+        ):
+            for artifact in job.artifacts:
+                if (
+                    artifact.role != "output"
+                    or artifact.media_type != "audio/wav"
+                ):
+                    continue
+
+                try:
+                    caminho = self.artifact_store.resolve(
+                        artifact.relative_path
+                    )
+                except ArtifactPathError:
+                    await self.sender(
+                        job.chat_id,
+                        self._build_missing_artifact_message(job),
+                    )
+                    continue
+
+                if not caminho.is_file():
+                    await self.sender(
+                        job.chat_id,
+                        self._build_missing_artifact_message(job),
+                    )
+                    continue
+
+                await self.document_sender(
+                    job.chat_id,
+                    caminho,
+                    artifact.filename,
+                    f"Kokoro | {artifact.filename}",
+                )
+
     async def notify_failure(self, job: Job) -> None:
         """Informa com segurança que o processamento do Job falhou."""
         message = self._build_failure_message(job)
