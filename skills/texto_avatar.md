@@ -80,6 +80,35 @@ ou o motor ElevenLabs for solicitado explicitamente.
 
 Para Edge TTS, preserve as orientacoes anteriores.
 
+## Perfil Kokoro - Alex
+
+Aplique este perfil quando Kokoro ou a voz Alex
+forem solicitados explicitamente.
+
+- Escreva para ser ouvido, nao apenas para ser lido.
+- Priorize naturalidade, musicalidade e fluidez.
+- Construa frases com ritmo e respiracao naturais.
+- Evite repeticoes de palavras e de ideias.
+- Evite adjetivos acumulados e frases artificiais.
+- Desenvolva uma ideia central com clareza.
+- Crie uma abertura envolvente e um final significativo.
+- Use virgulas e pontos para orientar a interpretacao.
+- Adapte o fraseado a emocao solicitada.
+- Nunca acrescente palavras apenas para preencher tempo.
+- Respeite os limites de palavras existentes.
+- Preserve todos os fatos fornecidos pelo usuario.
+- Nao utilize tags, comandos vocais ou SSML.
+
+Exemplo de referencia para uma mensagem acolhedora:
+
+Ha dias em que o coracao precisa de descanso.
+Nesses momentos, a musica chega de mansinho,
+acolhe a nossa dor e nos ajuda a respirar novamente.
+
+Use o exemplo como referencia de naturalidade,
+ritmo e sensibilidade, sem copiar seu conteudo
+em outras producoes.
+
 ## Formato obrigatório da resposta
 
 Título:

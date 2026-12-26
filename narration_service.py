@@ -126,7 +126,11 @@ class NarrationService:
                             dir=audio_path.parent,
                         ) as pasta:
                             resultado = await gerar_narracao_kokoro(
-                                texto, Path(pasta)
+                                texto, Path(pasta),
+                                pitch=job.dados.get("pitch", 0.0),
+                                velocidade=job.dados.get(
+                                    "velocidade", 0.85
+                                ),
                             )
                             duracao = resultado["duracao_real"]
                             aprovado, acao = validar_duracao(duracao, alvo)

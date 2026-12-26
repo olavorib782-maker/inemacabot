@@ -255,10 +255,24 @@ class JobService:
                 "gerar_audio": True,
                 "motor_voz": "kokoro",
                 "voz": "pm_alex",
+                "pitch": -1.0 if message.casefold().startswith(
+                    ("texto avatar com voz alex grave i ",
+                     "crie um texto avatar com voz alex grave i ",
+                     "texto avatar com voz alex grave 1 ",
+                     "crie um texto avatar com voz alex grave 1 ")
+                ) else 0.0,
+                "velocidade": 0.80 if message.casefold().startswith(
+                    ("texto avatar com voz alex grave i ",
+                     "crie um texto avatar com voz alex grave i ",
+                     "texto avatar com voz alex grave 1 ",
+                     "crie um texto avatar com voz alex grave 1 ")
+                ) else 0.85,
             } if (
                 decision.skill == "texto_avatar"
                 and message.casefold().startswith(
-                    ("texto avatar com voz alex ",
+                    ("texto avatar com voz alex,",
+                     "crie um texto avatar com voz alex,",
+                     "texto avatar com voz alex ",
                      "crie um texto avatar com voz alex ",
                      "texto avatar com kokoro ",
                      "crie um texto avatar com kokoro ")

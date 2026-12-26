@@ -17,6 +17,7 @@ TIMEOUT_CONVERSAO = 60
 
 VOZ_PADRAO = "pm_alex"
 VELOCIDADE_PADRAO = 0.85
+PITCH_PADRAO = 0.0
 
 
 class KokoroError(RuntimeError):
@@ -72,8 +73,17 @@ _LOCK_GERACAO = asyncio.Lock()
 async def gerar_narracao_kokoro(
     texto: str,
     output_dir: Path,
+    *,
+    pitch: float = PITCH_PADRAO,
+    velocidade: float = VELOCIDADE_PADRAO,
 ) -> dict:
     """Produz locucao local nos formatos WAV e MP3."""
+
+    if not -3 <= pitch <= 3:
+        raise ValueError("Pitch fora do limite permitido.")
+
+    if not 0.65 <= velocidade <= 1.15:
+        raise ValueError("Velocidade fora do limite permitido.")
 
     texto = texto.strip()
 
@@ -113,7 +123,8 @@ async def gerar_narracao_kokoro(
                 str(KOKORO_PYTHON),
                 str(KOKORO_LOCUTOR),
                 "--voz", VOZ_PADRAO,
-                "--velocidade", str(VELOCIDADE_PADRAO),
+                "--velocidade", str(velocidade),
+                "--pitch", str(pitch),
                 "--studio",
                 "--saida", str(original),
                 "--", texto,
@@ -160,4 +171,6 @@ async def gerar_narracao_kokoro(
         "duracao_real": duracao,
         "motor": "kokoro",
         "voz": VOZ_PADRAO,
+        "pitch": pitch,
+        "velocidade": velocidade,
     }
