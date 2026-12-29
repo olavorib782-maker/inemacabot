@@ -32,7 +32,7 @@ class _FakeImproVisorClient:
     async def _complete(self, output_path: Path) -> object:
         if self.fail:
             raise ImproVisorClientError("detalhe técnico")
-        output_path.write_text("<score-partwise/>", encoding="utf-8")
+        output_path.write_text('<score-partwise version="2.0"><part-list><score-part id="P1"><part-name>Piano</part-name><midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>1</midi-program></midi-instrument></score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>120</divisions></attributes><note><pitch><step>F</step><octave>4</octave></pitch><duration>480</duration><type>whole</type></note></measure></part></score-partwise>', encoding="utf-8")
         return object()
 
 
@@ -79,12 +79,18 @@ async def test_guide_tones_chama_cliente_e_adiciona_output(tmp_path: Path) -> No
 
     expected_input = store.resolve(job.artifacts[0].relative_path)
     expected_output = store.resolve(f"{job.id}/output.xml")
-    assert result == "Guide tones gerados com sucesso."
+    assert result == 'Guide tones gerados com sucesso. 1 arquivo(s) MIDI gerado(s).'
     assert client.convert_calls == []
     assert client.guidetone_calls == [(expected_input, expected_output)]
     assert expected_input.is_relative_to(store.root)
     assert expected_output.is_relative_to(store.root)
-    output = job.artifacts[-1]
+    output = job.artifacts[1]
+    midi = job.artifacts[2]
+    assert len(job.artifacts) == 3
+    assert midi.role == "output"
+    assert midi.filename == "voz_1.mid"
+    assert midi.media_type == "audio/midi"
+    assert store.resolve(midi.relative_path).is_file()
     assert output.role == "output"
     assert output.relative_path == f"{job.id}/output.xml"
     assert output.filename == "guide_tones.musicxml"

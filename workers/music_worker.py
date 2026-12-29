@@ -4,12 +4,18 @@ from __future__ import annotations
 
 from artifact_store import ArtifactStore
 from improvisor_client import ImproVisorClient
+import logging
+
+from midi_service import MidiService
 from job import Job
 from job_artifact import JobArtifact
 from job_event_bus import JobEventBus
 from job_registry import JobRegistry
 from queue_manager import QueueManager
 from workers.base_worker import BaseWorker
+
+
+logger = logging.getLogger(__name__)
 
 
 class MusicWorker(BaseWorker):
@@ -104,4 +110,44 @@ class MusicWorker(BaseWorker):
                 media_type=self._OUTPUT_MEDIA_TYPE,
             )
         )
+        if job.skill == "guide_tones":
+            try:
+                midi_outputs = MidiService.generate(
+                    output_path,
+                    output_path.parent,
+                )
+
+                midi_artifacts = []
+
+                for midi_path in midi_outputs.values():
+                    relative, expected_path = self.artifact_store.job_path(
+                        job.id, midi_path.name
+                    )
+
+                    if midi_path.resolve() != expected_path.resolve():
+                        raise ValueError("Caminho MIDI inesperado.")
+
+                    midi_artifacts.append(
+                        JobArtifact(
+                            role="output",
+                            relative_path=relative,
+                            filename=midi_path.name,
+                            media_type="audio/midi",
+                        )
+                    )
+
+                job.artifacts.extend(midi_artifacts)
+
+                success_message += (
+                    f" {len(midi_artifacts)} arquivo(s) MIDI gerado(s)."
+                )
+
+            except Exception:
+                logger.exception(
+                    "Falha na geracao MIDI do Job %s", job.id
+                )
+                success_message += (
+                    " Partitura disponivel, mas a geracao MIDI falhou."
+                )
+
         return success_message

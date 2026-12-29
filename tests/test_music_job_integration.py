@@ -29,7 +29,7 @@ class _FakeImproVisorClient:
         self, input_path: Path, output_path: Path
     ) -> object:
         self.guidetone_calls.append((input_path, output_path))
-        output_path.write_text("<score-partwise/>", encoding="utf-8")
+        output_path.write_text('<score-partwise version="2.0"><part-list><score-part id="P1"><part-name>Piano</part-name><midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>1</midi-program></midi-instrument></score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>120</divisions></attributes><note><pitch><step>F</step><octave>4</octave></pitch><duration>480</duration><type>whole</type></note></measure></part></score-partwise>', encoding="utf-8")
         return object()
 
 
@@ -125,23 +125,38 @@ async def test_fluxo_guide_tones_ate_document_sender(tmp_path: Path) -> None:
     supervisor_task = asyncio.create_task(supervisor.run())
 
     await queue.put(job)
-    await _wait_until(lambda: bool(documents))
+    await _wait_until(lambda: len(documents) == 2)
     worker_task.cancel()
     supervisor_task.cancel()
     await asyncio.gather(worker_task, supervisor_task, return_exceptions=True)
 
     assert job.status is JobStatus.CONCLUIDO
-    assert job.resultado == "Guide tones gerados com sucesso."
+    assert job.resultado == 'Guide tones gerados com sucesso. 1 arquivo(s) MIDI gerado(s).'
     assert client.convert_calls == []
     assert len(client.guidetone_calls) == 1
-    assert [artifact.role for artifact in job.artifacts] == ["input", "output"]
-    output = job.artifacts[-1]
+    assert [artifact.role for artifact in job.artifacts] == ["input", "output", "output"]
+    output = job.artifacts[1]
     assert output.filename == "guide_tones.musicxml"
     assert store.resolve(output.relative_path).is_relative_to(store.root)
     assert documents[0][0] == 42
     assert documents[0][1].is_file()
     assert documents[0][2] == "guide_tones.musicxml"
-    assert documents[0][3] == "Guide tones gerados com sucesso."
+    assert documents[0][3] == 'Guide tones gerados com sucesso. 1 arquivo(s) MIDI gerado(s).'
+    assert documents[1][0] == 42
+    assert documents[1][1].is_file()
+    assert documents[1][2] == "voz_1.mid"
+    assert documents[1][3] == "Guide Tones MIDI | voz_1.mid"
+
+    import mido
+
+    midi = mido.MidiFile(documents[1][1])
+    notas = [
+        msg.note for track in midi.tracks
+        for msg in track
+        if msg.type == "note_on" and msg.velocity > 0
+    ]
+    assert notas == [65]
+    assert abs(midi.length - 2.0) < 0.01
 
 
 async def _wait_until(predicate) -> None:
