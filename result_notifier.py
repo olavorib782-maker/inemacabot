@@ -93,7 +93,7 @@ class ResultNotifier:
                     f"Kokoro | {artifact.filename}",
                 )
 
-        if job.skill == "guide_tones":
+        if job.skill in ("guide_tones", "improvisation"):
             for artifact in job.artifacts:
                 if (
                     artifact is output_artifact
@@ -124,7 +124,11 @@ class ResultNotifier:
                     job.chat_id,
                     caminho,
                     artifact.filename,
-                    f"Guide Tones MIDI | {artifact.filename}",
+                    (
+                        f"Guide Tones MIDI | {artifact.filename}"
+                        if job.skill == "guide_tones"
+                        else f"Improvisacao MIDI | {artifact.filename}"
+                    ),
                 )
 
     async def notify_failure(self, job: Job) -> None:

@@ -46,6 +46,10 @@ class MusicWorker(BaseWorker):
             operation = self.improvisor_client.convert
             output_filename = "resultado.musicxml"
             success_message = "Leadsheet convertido para MusicXML."
+        elif job.skill == "improvisation":
+            operation = self.improvisor_client.generate_improvisation
+            output_filename = "improvisacao.musicxml"
+            success_message = "Improvisacao gerada com sucesso."
         elif job.skill == "guide_tones":
             operation = self.improvisor_client.generate_guidetones
             output_filename = "guide_tones.musicxml"
@@ -87,6 +91,16 @@ class MusicWorker(BaseWorker):
                 "Guide tones em duas vozes gerados com sucesso."
             )
 
+        elif job.skill == "improvisation":
+            if instrument not in ("concert", "tenor", "alto"):
+                raise ValueError("Instrumento musical nao suportado.")
+
+            await operation(
+                input_path, output_path, instrument=instrument
+            )
+
+            output_filename = f"improvisacao_{instrument}.musicxml"
+
         elif job.skill == "guide_tones" and instrument != "concert":
             if instrument not in ("tenor", "alto"):
                 raise ValueError("Instrumento musical nao suportado.")
@@ -110,7 +124,7 @@ class MusicWorker(BaseWorker):
                 media_type=self._OUTPUT_MEDIA_TYPE,
             )
         )
-        if job.skill == "guide_tones":
+        if job.skill in ("guide_tones", "improvisation"):
             try:
                 midi_outputs = MidiService.generate(
                     output_path,

@@ -1,4 +1,4 @@
-"""Geracao local de MIDI para exercicios de guide tones."""
+"""Geracao local de MIDI para exercicios e improvisacoes."""
 
 from pathlib import Path
 from fractions import Fraction
@@ -41,6 +41,8 @@ class MidiService:
         pending = 0
         position = Fraction(0)
         previous_tick = 0
+        active_tie = None
+        tied_ticks = 0
 
         for measure in part.findall("measure"):
             attributes = measure.find("attributes")
@@ -75,11 +77,10 @@ class MidiService:
 
                 if (
                     element.find("chord") is not None
-                    or element.find("tie") is not None
                     or element.find("grace") is not None
                 ):
                     raise MidiServiceError(
-                        "Nota fora do formato de guide tones."
+                        "Nota fora do formato melodico suportado."
                     )
 
                 duration = int(element.findtext("duration", "0"))
@@ -96,6 +97,10 @@ class MidiService:
                 previous_tick = tick
 
                 if element.find("rest") is not None:
+                    if active_tie is not None:
+                        raise MidiServiceError(
+                            "Pausa durante ligadura ativa."
+                        )
                     pending += ticks
                     continue
 
@@ -118,6 +123,40 @@ class MidiService:
                 if not 0 <= note <= 127:
                     raise MidiServiceError("Nota MIDI fora do limite.")
 
+                ties = {
+                    tie.get("type")
+                    for tie in element.findall("tie")
+                }
+
+                if ties - {"start", "stop"}:
+                    raise MidiServiceError("Ligadura desconhecida.")
+
+                if "stop" in ties:
+                    if active_tie != note:
+                        raise MidiServiceError(
+                            "Ligadura sem nota inicial correspondente."
+                        )
+
+                    tied_ticks += ticks
+
+                    if "start" not in ties:
+                        track.append(mido.Message(
+                            "note_off",
+                            channel=channel,
+                            note=note,
+                            velocity=0,
+                            time=tied_ticks,
+                        ))
+                        active_tie = None
+                        tied_ticks = 0
+
+                    continue
+
+                if active_tie is not None:
+                    raise MidiServiceError(
+                        "Ligadura anterior nao encerrada."
+                    )
+
                 track.append(mido.Message(
                     "note_on",
                     channel=channel,
@@ -126,15 +165,22 @@ class MidiService:
                     time=pending,
                 ))
 
-                track.append(mido.Message(
-                    "note_off",
-                    channel=channel,
-                    note=note,
-                    velocity=0,
-                    time=ticks,
-                ))
-
                 pending = 0
+
+                if "start" in ties:
+                    active_tie = note
+                    tied_ticks = ticks
+                else:
+                    track.append(mido.Message(
+                        "note_off",
+                        channel=channel,
+                        note=note,
+                        velocity=0,
+                        time=ticks,
+                    ))
+
+        if active_tie is not None:
+            raise MidiServiceError("Ligadura nao encerrada.")
 
         track.append(mido.MetaMessage(
             "end_of_track", time=pending

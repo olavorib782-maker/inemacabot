@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import logging
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -271,6 +273,32 @@ class JobService:
         decision = self.router.route(message)
         if not decision.is_job:
             return None
+        if decision.skill == "improvisation":
+            normalized = re.sub(
+                r"improvisa(?:ç|c)(?:ã|a)o para",
+                "guide tones para",
+                message,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+
+            normalized = re.sub(
+                r"(guide tones para)\s+concerto\s*:",
+                r"\1",
+                normalized,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+
+            chords = extract_guide_tones_chords(normalized)
+            instrument = extract_guide_tones_instrument(normalized)
+
+            return await self.submit_guide_tones(
+                chat_id, chords,
+                instrument=instrument,
+                skill="improvisation",
+            )
+
         if decision.skill == "guide_tones":
             chords = extract_guide_tones_chords(message)
             instrument = extract_guide_tones_instrument(message)
@@ -537,6 +565,7 @@ class JobService:
         self, chat_id: int, chords: Sequence[str],
         instrument: str = "concert",
         dual: bool = False,
+        skill: str = "guide_tones",
     ) -> Job:
         """Cria, persiste e enfileira um Job a partir de acordes estruturados."""
         if self.leadsheet_builder is None or self.artifact_store is None:
@@ -545,14 +574,32 @@ class JobService:
         if instrument not in ("concert", "tenor", "alto"):
             raise GuideTonesRequestError("Instrumento nao suportado.")
 
+        if skill not in ("guide_tones", "improvisation"):
+            raise ValueError("Skill musical nao suportada.")
+
         content = self.leadsheet_builder.render_guidetones(chords)
+
+        if skill == "improvisation":
+            content = content.replace(
+                "(title Guide Tones)",
+                "(title Improvisacao)",
+                1,
+            )
         job = Job(
             chat_id=chat_id,
             fila="mkimusica",
             tipo="musica",
-            skill="guide_tones",
-            titulo="Gerar guide tones",
-            descricao="Geração de guide tones a partir de uma progressão harmônica.",
+            skill=skill,
+            titulo=(
+                "Gerar improvisacao"
+                if skill == "improvisation"
+                else "Gerar guide tones"
+            ),
+            descricao=(
+                "Geracao de improvisacao harmonizada."
+                if skill == "improvisation"
+                else "Geração de guide tones a partir de uma progressão harmônica."
+            ),
             dados={
                 **({"instrument": instrument}
                    if instrument != "concert" else {}),
@@ -571,7 +618,7 @@ class JobService:
             JobArtifact(
                 role="input",
                 relative_path=relative_path,
-                filename="guide_tones.ls",
+                filename=f"{skill}.ls",
                 media_type="application/x-improvisor-leadsheet",
             )
         )

@@ -24,6 +24,11 @@ public final class ImproVisorBridge {
     }
 
     public static void main(String[] args) {
+        boolean improvisation = args.length == 3
+                && ("improvisation".equals(args[0])
+                    || "improvisation-tenor".equals(args[0])
+                    || "improvisation-alto".equals(args[0]));
+
         boolean dual = args.length == 3
                 && ("guidetones-dual".equals(args[0])
                     || "guidetones-dual-tenor".equals(args[0])
@@ -31,18 +36,21 @@ public final class ImproVisorBridge {
 
         boolean tenor = args.length == 3
                 && ("guidetones-tenor".equals(args[0])
-                    || "guidetones-dual-tenor".equals(args[0]));
+                    || "guidetones-dual-tenor".equals(args[0])
+                    || "improvisation-tenor".equals(args[0]));
 
         boolean alto = args.length == 3
                 && ("guidetones-alto".equals(args[0])
-                    || "guidetones-dual-alto".equals(args[0]));
+                    || "guidetones-dual-alto".equals(args[0])
+                    || "improvisation-alto".equals(args[0]));
 
-        boolean generateGuideTones = args.length == 3
+        boolean generateGuideTones = !improvisation && args.length == 3
                 && (GUIDE_TONES_OPERATION.equals(args[0])
                     || tenor || alto || dual);
+
         boolean convertLeadsheet = args.length == 2;
 
-        if (!generateGuideTones && !convertLeadsheet) {
+        if (!generateGuideTones && !convertLeadsheet && !improvisation) {
             fail(EXIT_USAGE,
                     "Uso: ImproVisorBridge <input.ls> <output.xml>"
                     + " | ImproVisorBridge guidetones <input.ls> <output.xml>");
@@ -52,7 +60,7 @@ public final class ImproVisorBridge {
             fail(EXIT_USAGE, "Execute com -Djava.awt.headless=true.");
         }
 
-        int pathArgumentOffset = generateGuideTones ? 1 : 0;
+        int pathArgumentOffset = (generateGuideTones || improvisation) ? 1 : 0;
         File input = new File(args[pathArgumentOffset]);
         File output = new File(args[pathArgumentOffset + 1]);
 
@@ -93,7 +101,63 @@ public final class ImproVisorBridge {
                 fail(EXIT_FAILURE, "Falha ao interpretar o arquivo .ls.");
             }
 
-            if (generateGuideTones) {
+            if (improvisation) {
+                imp.lickgen.Grammar grammar = new imp.lickgen.Grammar(
+                    new File(
+                        System.getProperty("user.dir"),
+                        "grammars/chord+approach.grammar"
+                    ).getAbsolutePath());
+
+                int slots = score.getChordProg().size();
+
+                Polylist abstractMelody =
+                    grammar.run(0, slots, null, false, true, slots);
+
+                MelodyPart rhythm =
+                    imp.data.MelodyGenerator.polylistToMelodyPart(
+                        abstractMelody);
+
+                imp.data.IntervalLearner learner =
+                    new imp.data.IntervalLearner();
+
+                MelodyPart training = new MelodyPart();
+
+                int[] pitches = {
+                    62, 65, 69, 72, 71, 69, 67, 65,
+                    64, 67, 71, 72, 74, 72, 71, 67,
+                    65, 64, 62, 65, 67, 69, 71, 72
+                };
+
+                for (int pitch : pitches) {
+                    training.addNote(new imp.data.Note(pitch, 60));
+                }
+
+                learner.learnFrom(training);
+
+                imp.data.MelodyGenerator generator =
+                    new imp.data.MelodyGenerator(
+                        learner,
+                        rhythm,
+                        score.getChordProg(),
+                        new int[] {60, 79},
+                        false,
+                        true,
+                        new boolean[] {true, true, true}
+                    );
+
+                MelodyPart solo = generator.melody();
+
+                if (solo.size() != slots) {
+                    throw new IllegalStateException(
+                        "Duracao incorreta da improvisacao.");
+                }
+
+                score.getPartList().set(0, solo);
+
+                System.out.println("GRAMATICA: " + abstractMelody);
+                System.out.println("DURACAO: " + solo.size());
+                System.out.println("IMPROVISACAO GERADA");
+            } else if (generateGuideTones) {
                 replaceMelodyWithGuideTones(score);
 
                 if (dual) {

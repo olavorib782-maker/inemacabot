@@ -112,6 +112,34 @@ class ImproVisorClient:
         return result
 
 
+    async def generate_improvisation(
+        self,
+        input_path: str | Path,
+        output_path: str | Path,
+        instrument: str = "concert",
+    ) -> ImproVisorConversionResult:
+        """Gera improvisacao em tom de concerto ou transposto."""
+        operations = {
+            "concert": "improvisation",
+            "tenor": "improvisation-tenor",
+            "alto": "improvisation-alto",
+        }
+
+        if instrument not in operations:
+            raise ImproVisorClientError("Instrumento nao suportado.")
+
+        result = await self._run_bridge(
+            input_path, output_path, operations[instrument]
+        )
+
+        if instrument != "concert":
+            self._apply_instrument_metadata(
+                result.output_path, instrument
+            )
+
+        return result
+
+
     async def generate_dual_guidetones(
         self,
         input_path: str | Path,
