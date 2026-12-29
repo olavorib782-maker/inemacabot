@@ -24,15 +24,22 @@ public final class ImproVisorBridge {
     }
 
     public static void main(String[] args) {
+        boolean dual = args.length == 3
+                && ("guidetones-dual".equals(args[0])
+                    || "guidetones-dual-tenor".equals(args[0])
+                    || "guidetones-dual-alto".equals(args[0]));
+
         boolean tenor = args.length == 3
-                && "guidetones-tenor".equals(args[0]);
+                && ("guidetones-tenor".equals(args[0])
+                    || "guidetones-dual-tenor".equals(args[0]));
 
         boolean alto = args.length == 3
-                && "guidetones-alto".equals(args[0]);
+                && ("guidetones-alto".equals(args[0])
+                    || "guidetones-dual-alto".equals(args[0]));
 
         boolean generateGuideTones = args.length == 3
                 && (GUIDE_TONES_OPERATION.equals(args[0])
-                    || tenor || alto);
+                    || tenor || alto || dual);
         boolean convertLeadsheet = args.length == 2;
 
         if (!generateGuideTones && !convertLeadsheet) {
@@ -88,6 +95,18 @@ public final class ImproVisorBridge {
 
             if (generateGuideTones) {
                 replaceMelodyWithGuideTones(score);
+
+                if (dual) {
+                    MelodyPart second = makeComplementaryGuideLine(
+                            score.getChordProg(), score.getPart(0));
+
+                    if (second.size() != score.getChordProg().size()) {
+                        throw new IllegalStateException(
+                                "Duracao incorreta da segunda voz.");
+                    }
+
+                    score.addPart(second);
+                }
             } else if (score.getPartList().size() == 0) {
                 fail(EXIT_FAILURE, "O arquivo .ls nao possui parte melodica.");
             }
@@ -120,6 +139,25 @@ public final class ImproVisorBridge {
 
             if (exporter.getError() != null) {
                 fail(EXIT_FAILURE, "Falha ao exportar MusicXML.");
+            }
+
+            if (dual) {
+                File secondOutput = new File(
+                        output.getPath() + ".voice2.xml");
+
+                ExportToMusicXMLCommand secondExporter =
+                        new ExportToMusicXMLCommand(
+                                secondOutput, score, 1,
+                                Transposition.none);
+
+                secondExporter.execute();
+
+                if (secondExporter.getError() != null
+                        || !secondOutput.isFile()
+                        || secondOutput.length() == 0) {
+                    fail(EXIT_FAILURE,
+                            "Falha ao exportar segunda voz.");
+                }
             }
 
             if (!output.isFile() || output.length() == 0) {
@@ -222,6 +260,91 @@ public final class ImproVisorBridge {
             melody.addNote(best);
             previous = best.getPitch();
             first = false;
+            index += duration;
+        }
+
+        return melody;
+    }
+
+
+    private static MelodyPart makeComplementaryGuideLine(
+            ChordPart chords, MelodyPart firstLine) {
+
+        MelodyPart melody = new MelodyPart();
+        int previous = 72;
+        int index = 0;
+
+        for (Integer duration : chords.getChordDurations()) {
+            imp.data.Chord chord = chords.getChord(index);
+
+            if (chord.isNOCHORD()) {
+                melody.addNote(imp.data.Note.makeRest(duration));
+                index += duration;
+                continue;
+            }
+
+            int root = chord.getRootSemitones();
+
+            imp.data.Note reference = firstLine.getNote(index);
+
+            if (reference == null) {
+                throw new IllegalStateException(
+                        "Primeira voz ausente.");
+            }
+
+            int referenceInterval = Math.floorMod(
+                    reference.getPitch() - root, 12);
+
+            boolean requireSeventh =
+                    referenceInterval == 3 || referenceInterval == 4;
+
+            imp.data.Note best = null;
+            int bestDistance = Integer.MAX_VALUE;
+
+            polya.PolylistEnum notes = chord.getSpell().elements();
+
+            while (notes.hasMoreElements()) {
+                imp.data.NoteSymbol symbol =
+                        (imp.data.NoteSymbol) notes.nextElement();
+
+                imp.data.Note original = symbol.toNote();
+
+                int interval = Math.floorMod(
+                        original.getPitch() - root, 12);
+
+                boolean third = interval == 3 || interval == 4;
+                boolean seventh = interval == 10 || interval == 11;
+
+                if (requireSeventh ? !seventh : !third) {
+                    continue;
+                }
+
+                for (int pitch = 55; pitch <= 79; pitch++) {
+                    if (Math.floorMod(
+                            pitch - original.getPitch(), 12) != 0) {
+                        continue;
+                    }
+
+                    int distance = Math.abs(pitch - previous);
+
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        best = original.copy();
+                        best.setPitch(pitch);
+                        best.setAccidental(original.getAccidental());
+                        best.setRhythmValue(duration);
+                    }
+                }
+            }
+
+            if (best == null) {
+                throw new IllegalArgumentException(
+                        "Acorde sem grau complementar suportado: "
+                        + chord.getName());
+            }
+
+            melody.addNote(best);
+            previous = best.getPitch();
             index += duration;
         }
 

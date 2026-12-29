@@ -108,3 +108,25 @@ Limitações atuais:
 - Identificação automática da tonalidade ainda não implementada.
 - Reprodução sonora em leitores MusicXML ainda não validada.
 - Progressões e acordes especiais sujeitos a validações futuras.
+
+### Guide tones em duas vozes
+
+Gera duas linhas melodicas complementares de tercas e
+setimas, priorizando a conducao melodica por proximidade.
+
+Comandos pelo Telegram:
+
+- Guide tones duplo para Dm7 | G7 | Cmaj7 | Cmaj7
+- Guide tones duplo para sax tenor: Dm7 | G7 | Cmaj7 | Cmaj7
+- Guide tones duplo para sax alto: Dm7 | G7 | Cmaj7 | Cmaj7
+
+Entrega um unico MusicXML com duas partes independentes,
+canais MIDI distintos, cifras e transposicao instrumental.
+
+Processamento local, sem consumo de creditos de IA.
+
+Validacao: tres modalidades verificadas nos arquivos
+MusicXML e 800 testes de regressao aprovados.
+
+Limitacoes atuais: acordes com tercas e setimas suportadas,
+sem controle personalizado de registro ou cruzamento de vozes.

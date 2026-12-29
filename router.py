@@ -27,6 +27,7 @@ class Router:
     """Identifica trabalhos conhecidos sem usar serviços externos."""
 
     _MUSIC_SKILLS = {
+        "guide tones duplo para": "guide_tones",
         "guide tones para": "guide_tones",
         "ls para musicxml": "leadsheet_para_musicxml",
         "converter leadsheet": "leadsheet_para_musicxml",

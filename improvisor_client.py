@@ -111,6 +111,128 @@ class ImproVisorClient:
 
         return result
 
+
+    async def generate_dual_guidetones(
+        self,
+        input_path: str | Path,
+        output_path: str | Path,
+        instrument: str = "concert",
+    ) -> ImproVisorConversionResult:
+        """Gera duas partes complementares em um MusicXML."""
+        operations = {
+            "concert": "guidetones-dual",
+            "tenor": "guidetones-dual-tenor",
+            "alto": "guidetones-dual-alto",
+        }
+
+        if instrument not in operations:
+            raise ImproVisorClientError("Instrumento nao suportado.")
+
+        output = Path(output_path).resolve()
+        second = Path(str(output) + ".voice2.xml")
+        second.unlink(missing_ok=True)
+
+        try:
+            result = await self._run_bridge(
+                input_path, output, operations[instrument]
+            )
+
+            if not second.is_file():
+                raise ImproVisorClientError("Segunda voz ausente.")
+
+            if instrument != "concert":
+                self._apply_instrument_metadata(output, instrument)
+                self._apply_instrument_metadata(second, instrument)
+
+            self._merge_guide_parts(output, second, instrument)
+            return result
+
+        except (Exception, asyncio.CancelledError):
+            output.unlink(missing_ok=True)
+            raise
+
+        finally:
+            second.unlink(missing_ok=True)
+
+    @staticmethod
+    def _merge_guide_parts(
+        output: Path, second: Path, instrument: str
+    ) -> None:
+        tree = ET.parse(output)
+        root = tree.getroot()
+        other = ET.parse(second).getroot()
+
+        part_list = root.find("part-list")
+
+        if part_list is None:
+            raise ImproVisorClientError("Lista de partes ausente.")
+
+        names = {
+            "concert": "Piano",
+            "tenor": "Tenor Saxophone",
+            "alto": "Alto Saxophone",
+        }
+
+        programs = {
+            "concert": "1",
+            "tenor": "67",
+            "alto": "66",
+        }
+
+        for number, source in enumerate((root, other), 1):
+            score_part = source.find("./part-list/score-part")
+            part = source.find("part")
+
+            if score_part is None or part is None:
+                raise ImproVisorClientError("Parte musical ausente.")
+
+            part_id = f"P{number}"
+            instrument_id = f"{part_id}-I1"
+
+            score_part.set("id", part_id)
+            part.set("id", part_id)
+
+            fields = {
+                "part-name": f"{names[instrument]} - Voz {number}",
+                "score-instrument/instrument-name": names[instrument],
+                "midi-instrument/midi-channel": str(number),
+                "midi-instrument/midi-program": programs[instrument],
+            }
+
+            for path, value in fields.items():
+                element = score_part.find(path)
+                if element is None:
+                    raise ImproVisorClientError(
+                        "Metadados da parte ausentes."
+                    )
+                element.text = value
+
+            for tag in ("score-instrument", "midi-instrument"):
+                score_part.find(tag).set("id", instrument_id)
+
+            for element in part.findall(".//instrument"):
+                element.set("id", instrument_id)
+
+            if number == 2:
+                part_list.append(score_part)
+                root.append(part)
+
+        root.set("version", "2.0")
+        root.find("movement-title").text = "Guide Tones - Dueto"
+
+        temporary = output.with_suffix(".xml.merge")
+
+        try:
+            tree.write(
+                temporary,
+                encoding="utf-8",
+                xml_declaration=True,
+            )
+            ET.parse(temporary)
+            temporary.replace(output)
+        finally:
+            temporary.unlink(missing_ok=True)
+
     @staticmethod
     def _apply_instrument_metadata(
         output_path: Path, instrument: str

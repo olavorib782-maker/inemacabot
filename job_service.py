@@ -19,6 +19,7 @@ from router import Router
 
 logger = logging.getLogger(__name__)
 _GUIDE_TONES_MARKER = "guide tones para"
+_GUIDE_TONES_DUAL_MARKER = "guide tones duplo para"
 _MAX_GUIDE_TONES_MESSAGE_LENGTH = 2000
 _MAX_GUIDE_TONES_PROGRESSION_LENGTH = 1024
 
@@ -27,14 +28,21 @@ class GuideTonesRequestError(ValueError):
     """Indica uma solicitação textual de guide tones malformada."""
 
 
+def _guide_tones_marker(message: str) -> str:
+    if _GUIDE_TONES_DUAL_MARKER in message.casefold():
+        return _GUIDE_TONES_DUAL_MARKER
+    return _GUIDE_TONES_MARKER
+
+
 def extract_guide_tones_instrument(message: str) -> str:
-    marker_index = message.casefold().find(_GUIDE_TONES_MARKER)
+    marker = _guide_tones_marker(message)
+    marker_index = message.casefold().find(marker)
 
     if marker_index < 0:
         raise GuideTonesRequestError("Marcador de guide tones ausente.")
 
     progression = message[
-        marker_index + len(_GUIDE_TONES_MARKER):
+        marker_index + len(marker):
     ].strip()
 
     prefix = progression.casefold()
@@ -59,11 +67,12 @@ def extract_guide_tones_chords(message: str) -> list[str]:
     if len(message) > _MAX_GUIDE_TONES_MESSAGE_LENGTH:
         raise GuideTonesRequestError("A solicitação de guide tones é muito longa.")
 
-    marker_index = message.casefold().find(_GUIDE_TONES_MARKER)
+    marker = _guide_tones_marker(message)
+    marker_index = message.casefold().find(marker)
     if marker_index < 0:
         raise GuideTonesRequestError("Marcador de guide tones ausente.")
 
-    progression = message[marker_index + len(_GUIDE_TONES_MARKER) :].strip()
+    progression = message[marker_index + len(marker) :].strip()
     instrument = extract_guide_tones_instrument(message)
 
     if instrument != "concert":
@@ -265,6 +274,11 @@ class JobService:
         if decision.skill == "guide_tones":
             chords = extract_guide_tones_chords(message)
             instrument = extract_guide_tones_instrument(message)
+
+            if _guide_tones_marker(message) == _GUIDE_TONES_DUAL_MARKER:
+                return await self.submit_guide_tones(
+                    chat_id, chords, instrument=instrument, dual=True
+                )
 
             if instrument == "concert":
                 return await self.submit_guide_tones(chat_id, chords)
@@ -522,6 +536,7 @@ class JobService:
     async def submit_guide_tones(
         self, chat_id: int, chords: Sequence[str],
         instrument: str = "concert",
+        dual: bool = False,
     ) -> Job:
         """Cria, persiste e enfileira um Job a partir de acordes estruturados."""
         if self.leadsheet_builder is None or self.artifact_store is None:
@@ -538,7 +553,11 @@ class JobService:
             skill="guide_tones",
             titulo="Gerar guide tones",
             descricao="Geração de guide tones a partir de uma progressão harmônica.",
-            dados={"instrument": instrument} if instrument != "concert" else {},
+            dados={
+                **({"instrument": instrument}
+                   if instrument != "concert" else {}),
+                **({"dual": True} if dual else {}),
+            },
         )
         relative_path, input_path = self.artifact_store.job_path(job.id, "input.ls")
 

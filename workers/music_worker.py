@@ -66,7 +66,22 @@ class MusicWorker(BaseWorker):
 
         instrument = job.dados.get("instrument", "concert")
 
-        if job.skill == "guide_tones" and instrument != "concert":
+        if job.skill == "guide_tones" and job.dados.get("dual") is True:
+            if instrument not in ("concert", "tenor", "alto"):
+                raise ValueError("Instrumento musical nao suportado.")
+
+            await self.improvisor_client.generate_dual_guidetones(
+                input_path, output_path, instrument=instrument
+            )
+
+            output_filename = (
+                f"guide_tones_duplo_{instrument}.musicxml"
+            )
+            success_message = (
+                "Guide tones em duas vozes gerados com sucesso."
+            )
+
+        elif job.skill == "guide_tones" and instrument != "concert":
             if instrument not in ("tenor", "alto"):
                 raise ValueError("Instrumento musical nao suportado.")
 
