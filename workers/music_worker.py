@@ -64,7 +64,22 @@ class MusicWorker(BaseWorker):
             job.id, "output.xml"
         )
 
-        await operation(input_path, output_path)
+        instrument = job.dados.get("instrument", "concert")
+
+        if job.skill == "guide_tones" and instrument != "concert":
+            if instrument not in ("tenor", "alto"):
+                raise ValueError("Instrumento musical nao suportado.")
+
+            await operation(
+                input_path, output_path, instrument=instrument
+            )
+
+            output_filename = f"guide_tones_{instrument}.musicxml"
+            success_message = (
+                f"Guide tones para sax {instrument} gerados com sucesso."
+            )
+        else:
+            await operation(input_path, output_path)
 
         job.artifacts.append(
             JobArtifact(

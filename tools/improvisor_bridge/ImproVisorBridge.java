@@ -24,8 +24,15 @@ public final class ImproVisorBridge {
     }
 
     public static void main(String[] args) {
+        boolean tenor = args.length == 3
+                && "guidetones-tenor".equals(args[0]);
+
+        boolean alto = args.length == 3
+                && "guidetones-alto".equals(args[0]);
+
         boolean generateGuideTones = args.length == 3
-                && GUIDE_TONES_OPERATION.equals(args[0]);
+                && (GUIDE_TONES_OPERATION.equals(args[0])
+                    || tenor || alto);
         boolean convertLeadsheet = args.length == 2;
 
         if (!generateGuideTones && !convertLeadsheet) {
@@ -83,6 +90,25 @@ public final class ImproVisorBridge {
                 replaceMelodyWithGuideTones(score);
             } else if (score.getPartList().size() == 0) {
                 fail(EXIT_FAILURE, "O arquivo .ls nao possui parte melodica.");
+            }
+
+            if (tenor || alto) {
+                int originalKey = score.getKeySignature();
+
+                score.transposeMelodyInPlace(tenor ? 14 : 9);
+                score.transposeChordsAndBassInPlace(tenor ? 2 : 9);
+
+                int writtenKey = originalKey + (tenor ? 2 : 3);
+
+                while (writtenKey > 7) {
+                    writtenKey -= 12;
+                }
+
+                while (writtenKey < -7) {
+                    writtenKey += 12;
+                }
+
+                score.setKeySignature(writtenKey);
             }
 
             ExportToMusicXMLCommand exporter = new ExportToMusicXMLCommand(

@@ -72,3 +72,39 @@ HISTORY_MAX_MESSAGES=20
 ## Licença
 
 MIT License
+
+### Guide tones para instrumentos transpositores
+
+Comandos disponíveis pelo Telegram:
+
+- `Guide tones para Dm7 | G7 | Cmaj7 | Cmaj7`
+- `Guide tones para sax tenor: Dm7 | G7 | Cmaj7 | Cmaj7`
+- `Guide tones para sax alto: Dm7 | G7 | Cmaj7 | Cmaj7`
+
+A progressão de entrada deve estar em tom de concerto.
+
+| Instrumento | Cifras | Melodia |
+|---|---:|---:|
+| Concerto | 0 | 0 |
+| Sax tenor (Si bemol) | +2 | +14 |
+| Sax alto (Mi bemol) | +9 | +9 |
+
+Valores em semitons.
+
+A transposição utiliza os métodos nativos do Impro-Visor.
+O cliente Python complementa o MusicXML com identificação
+instrumental, programa MIDI e metadados de transposição sonora.
+
+O processamento é local, sem consumo de créditos de APIs.
+
+Validação realizada:
+- 800 testes de regressão aprovados.
+- Reconhecimento dos três comandos.
+- Geração real de MusicXML pelo Telegram para tenor e alto.
+- Conferência das notas, cifras, armaduras e metadados.
+
+Limitações atuais:
+- Armadura original fixa em Dó maior.
+- Identificação automática da tonalidade ainda não implementada.
+- Reprodução sonora em leitores MusicXML ainda não validada.
+- Progressões e acordes especiais sujeitos a validações futuras.

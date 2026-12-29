@@ -27,6 +27,33 @@ class GuideTonesRequestError(ValueError):
     """Indica uma solicitação textual de guide tones malformada."""
 
 
+def extract_guide_tones_instrument(message: str) -> str:
+    marker_index = message.casefold().find(_GUIDE_TONES_MARKER)
+
+    if marker_index < 0:
+        raise GuideTonesRequestError("Marcador de guide tones ausente.")
+
+    progression = message[
+        marker_index + len(_GUIDE_TONES_MARKER):
+    ].strip()
+
+    prefix = progression.casefold()
+
+    for label, instrument in (
+        ("sax tenor:", "tenor"),
+        ("sax alto:", "alto"),
+    ):
+        if prefix.startswith(label):
+            return instrument
+
+    if prefix.startswith("sax "):
+        raise GuideTonesRequestError(
+            "Use sax tenor: ou sax alto: antes da progressao."
+        )
+
+    return "concert"
+
+
 def extract_guide_tones_chords(message: str) -> list[str]:
     """Extrai barras separadas por ``|`` sem interpretar harmonia."""
     if len(message) > _MAX_GUIDE_TONES_MESSAGE_LENGTH:
@@ -37,6 +64,11 @@ def extract_guide_tones_chords(message: str) -> list[str]:
         raise GuideTonesRequestError("Marcador de guide tones ausente.")
 
     progression = message[marker_index + len(_GUIDE_TONES_MARKER) :].strip()
+    instrument = extract_guide_tones_instrument(message)
+
+    if instrument != "concert":
+        progression = progression.split(":", 1)[1].strip()
+
     if not progression:
         raise GuideTonesRequestError("A progressão harmônica está ausente.")
     if len(progression) > _MAX_GUIDE_TONES_PROGRESSION_LENGTH:
@@ -232,7 +264,14 @@ class JobService:
             return None
         if decision.skill == "guide_tones":
             chords = extract_guide_tones_chords(message)
-            return await self.submit_guide_tones(chat_id, chords)
+            instrument = extract_guide_tones_instrument(message)
+
+            if instrument == "concert":
+                return await self.submit_guide_tones(chat_id, chords)
+
+            return await self.submit_guide_tones(
+                chat_id, chords, instrument=instrument
+            )
 
         job = Job(
             chat_id=chat_id,
@@ -481,11 +520,15 @@ class JobService:
         return job
 
     async def submit_guide_tones(
-        self, chat_id: int, chords: Sequence[str]
+        self, chat_id: int, chords: Sequence[str],
+        instrument: str = "concert",
     ) -> Job:
         """Cria, persiste e enfileira um Job a partir de acordes estruturados."""
         if self.leadsheet_builder is None or self.artifact_store is None:
             raise RuntimeError("Dependências de guide tones não configuradas.")
+
+        if instrument not in ("concert", "tenor", "alto"):
+            raise GuideTonesRequestError("Instrumento nao suportado.")
 
         content = self.leadsheet_builder.render_guidetones(chords)
         job = Job(
@@ -495,6 +538,7 @@ class JobService:
             skill="guide_tones",
             titulo="Gerar guide tones",
             descricao="Geração de guide tones a partir de uma progressão harmônica.",
+            dados={"instrument": instrument} if instrument != "concert" else {},
         )
         relative_path, input_path = self.artifact_store.job_path(job.id, "input.ls")
 

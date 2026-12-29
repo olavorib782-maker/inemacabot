@@ -85,10 +85,91 @@ class ImproVisorClient:
         return await self._run_bridge(input_path, output_path)
 
     async def generate_guidetones(
-        self, input_path: str | Path, output_path: str | Path
+        self,
+        input_path: str | Path,
+        output_path: str | Path,
+        instrument: str = "concert",
     ) -> ImproVisorConversionResult:
-        """Gera uma linha de guide tones e a exporta como MusicXML."""
-        return await self._run_bridge(input_path, output_path, "guidetones")
+        """Gera guide tones em tom de concerto ou transposto."""
+        operations = {
+            "concert": "guidetones",
+            "tenor": "guidetones-tenor",
+            "alto": "guidetones-alto",
+        }
+
+        if instrument not in operations:
+            raise ImproVisorClientError("Instrumento nao suportado.")
+
+        result = await self._run_bridge(
+            input_path, output_path, operations[instrument]
+        )
+
+        if instrument != "concert":
+            self._apply_instrument_metadata(
+                result.output_path, instrument
+            )
+
+        return result
+
+    @staticmethod
+    def _apply_instrument_metadata(
+        output_path: Path, instrument: str
+    ) -> None:
+        profiles = {
+            "tenor": ("Tenor Saxophone", 67, -1, -2, -1),
+            "alto": ("Alto Saxophone", 66, -5, -9, 0),
+        }
+
+        name, program, diatonic, chromatic, octave = profiles[instrument]
+
+        tree = ET.parse(output_path)
+        root = tree.getroot()
+
+        fields = {
+            "./part-list/score-part/part-name": name,
+            "./part-list/score-part/score-instrument/instrument-name": name,
+            "./part-list/score-part/midi-instrument/midi-program": str(program),
+        }
+
+        for path, value in fields.items():
+            element = root.find(path)
+            if element is None:
+                raise ImproVisorClientError(
+                    "Estrutura instrumental MusicXML ausente."
+                )
+            element.text = value
+
+        attributes = root.find("./part/measure/attributes")
+
+        if attributes is None:
+            raise ImproVisorClientError(
+                "Atributos MusicXML ausentes."
+            )
+
+        for previous in attributes.findall("transpose"):
+            attributes.remove(previous)
+
+        transpose = ET.SubElement(attributes, "transpose")
+        ET.SubElement(transpose, "diatonic").text = str(diatonic)
+        ET.SubElement(transpose, "chromatic").text = str(chromatic)
+
+        if octave:
+            ET.SubElement(transpose, "octave-change").text = str(octave)
+
+        root.set("version", "2.0")
+
+        temporary = output_path.with_suffix(".xml.part")
+
+        try:
+            tree.write(
+                temporary,
+                encoding="utf-8",
+                xml_declaration=True,
+            )
+            ET.parse(temporary)
+            temporary.replace(output_path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     async def _run_bridge(
         self,
