@@ -99,9 +99,17 @@ A operação carrega a harmonia do `.ls`, gera uma única linha monofônica e
 substitui somente as partes melódicas do `Score` antes de exportar. Os acordes,
 métrica e demais metadados permanecem no score.
 
-Os parâmetros fixos deste primeiro protótipo são: direção sem preferência,
-grau inicial 3, tessitura MIDI 55 a 79, uma nota por acorde, uma linha, somente
-chord tones e repetição consecutiva de altura desabilitada. A sintaxe é:
+A geração utiliza uma linha monofônica de guide tones, selecionando
+terças menores ou maiores e sétimas menores ou maiores presentes no acorde.
+A primeira nota privilegia a terça, e as seguintes procuram o menor
+deslocamento melódico, permitindo a manutenção de notas comuns.
+A tessitura permanece entre MIDI 55 e 79, com uma nota por acorde.
+
+A ponte também carrega o dicionário nativo chord_musicxml.xml,
+preservando as classificações harmônicas reconhecidas pelo Impro-Visor.
+
+A saída permanece em tom de concerto. A transposição instrumental
+e o suporte completo a acordes especiais ficam para versões futuras. A sintaxe é:
 
 ```text
 ImproVisorBridge guidetones <input.ls> <output.xml>

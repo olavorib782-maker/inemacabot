@@ -49,6 +49,24 @@ public final class ImproVisorBridge {
         try {
             Preferences.loadPreferences();
             loadVocabulary();
+
+            File chordDictionary = new File(
+                    ImproVisor.getVocabDirectory(),
+                    "chord_musicxml.xml");
+
+            if (!chordDictionary.isFile()) {
+                throw new IllegalStateException(
+                        "Dicionario MusicXML ausente: "
+                        + chordDictionary);
+            }
+
+            imp.data.musicXML.ChordDescription.load(
+                    chordDictionary.getAbsolutePath());
+
+            if (imp.data.musicXML.ChordDescription.descriptions.isEmpty()) {
+                throw new IllegalStateException(
+                        "Dicionario MusicXML vazio.");
+            }
             Advisor.readStyles();
             Score score = new Score();
             boolean parsed;
@@ -92,20 +110,7 @@ public final class ImproVisorBridge {
             fail(EXIT_FAILURE, "O arquivo .ls nao possui progressao harmonica.");
         }
 
-        GuideLineGenerator generator = new GuideLineGenerator(
-                chords,
-                GuideLineGenerator.NOPREFERENCE,
-                "3",
-                "",
-                true,
-                55,
-                79,
-                0,
-                false,
-                false,
-                true,
-                "");
-        MelodyPart guideTones = generator.makeGuideLine();
+        MelodyPart guideTones = makeStrictGuideLine(chords);
 
         if (guideTones == null || guideTones.size() == 0) {
             fail(EXIT_FAILURE, "O Impro-Visor nao gerou guide tones.");
@@ -120,6 +125,81 @@ public final class ImproVisorBridge {
             score.delPart(0);
         }
         score.addPart(guideTones);
+    }
+
+
+    private static MelodyPart makeStrictGuideLine(ChordPart chords) {
+        MelodyPart melody = new MelodyPart();
+        int previous = 67;
+        int index = 0;
+        boolean first = true;
+
+        for (Integer duration : chords.getChordDurations()) {
+            imp.data.Chord chord = chords.getChord(index);
+
+            if (chord.isNOCHORD()) {
+                melody.addNote(imp.data.Note.makeRest(duration));
+                index += duration;
+                continue;
+            }
+
+            int root = chord.getRootSemitones();
+            imp.data.Note best = null;
+            int bestScore = Integer.MAX_VALUE;
+
+            polya.PolylistEnum notes = chord.getSpell().elements();
+
+            while (notes.hasMoreElements()) {
+                imp.data.NoteSymbol symbol =
+                        (imp.data.NoteSymbol) notes.nextElement();
+
+                imp.data.Note original = symbol.toNote();
+
+                int interval = Math.floorMod(
+                        original.getPitch() - root, 12);
+
+                boolean third = interval == 3 || interval == 4;
+                boolean seventh = interval == 10 || interval == 11;
+
+                if (!third && !seventh) {
+                    continue;
+                }
+
+                for (int pitch = 55; pitch <= 79; pitch++) {
+                    if (Math.floorMod(pitch - original.getPitch(), 12) != 0) {
+                        continue;
+                    }
+
+                    int distance = Math.abs(pitch - previous);
+                    int score = distance * 2;
+
+                    if (first && !third) {
+                        score += 100;
+                    }
+
+                    if (score < bestScore) {
+                        bestScore = score;
+                        best = original.copy();
+                        best.setPitch(pitch);
+                        best.setAccidental(original.getAccidental());
+                        best.setRhythmValue(duration);
+                    }
+                }
+            }
+
+            if (best == null) {
+                throw new IllegalArgumentException(
+                        "Acorde sem terca ou setima suportada: "
+                        + chord.getName());
+            }
+
+            melody.addNote(best);
+            previous = best.getPitch();
+            first = false;
+            index += duration;
+        }
+
+        return melody;
     }
 
     private static void loadVocabulary() throws Exception {
