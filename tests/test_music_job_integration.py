@@ -15,6 +15,20 @@ from result_supervisor import ResultSupervisor
 from workers.music_worker import MusicWorker
 
 
+@pytest.fixture
+def fake_pdf(monkeypatch):
+    async def generate(musicxml, output):
+        assert musicxml.is_file()
+        output.write_bytes(b"%PDF-1.4\n%%EOF\n")
+        return output
+
+    monkeypatch.setattr(
+        "workers.music_worker.PdfService.generate",
+        generate,
+    )
+
+
+
 class _FakeImproVisorClient:
     def __init__(self) -> None:
         self.convert_calls: list[tuple[Path, Path]] = []
@@ -88,7 +102,7 @@ async def test_fluxo_interno_musical_ate_document_sender(tmp_path: Path) -> None
 
 
 @pytest.mark.asyncio
-async def test_fluxo_guide_tones_ate_document_sender(tmp_path: Path) -> None:
+async def test_fluxo_guide_tones_ate_document_sender(tmp_path: Path, fake_pdf) -> None:
     store = ArtifactStore(tmp_path / "artifacts")
     queue = QueueManager()
     bus = JobEventBus()
@@ -125,27 +139,32 @@ async def test_fluxo_guide_tones_ate_document_sender(tmp_path: Path) -> None:
     supervisor_task = asyncio.create_task(supervisor.run())
 
     await queue.put(job)
-    await _wait_until(lambda: len(documents) == 2)
+    await _wait_until(lambda: len(documents) >= 3)
     worker_task.cancel()
     supervisor_task.cancel()
     await asyncio.gather(worker_task, supervisor_task, return_exceptions=True)
 
     assert job.status is JobStatus.CONCLUIDO
-    assert job.resultado == 'Guide tones gerados com sucesso. 1 arquivo(s) MIDI gerado(s).'
+    assert job.resultado == 'Guide tones gerados com sucesso. 1 arquivo(s) MIDI gerado(s). Partitura PDF gerada.'
     assert client.convert_calls == []
     assert len(client.guidetone_calls) == 1
-    assert [artifact.role for artifact in job.artifacts] == ["input", "output", "output"]
+    assert [artifact.role for artifact in job.artifacts] == ["input", "output", "output", "output"]
     output = job.artifacts[1]
     assert output.filename == "guide_tones.musicxml"
     assert store.resolve(output.relative_path).is_relative_to(store.root)
     assert documents[0][0] == 42
     assert documents[0][1].is_file()
     assert documents[0][2] == "guide_tones.musicxml"
-    assert documents[0][3] == 'Guide tones gerados com sucesso. 1 arquivo(s) MIDI gerado(s).'
+    assert documents[0][3] == 'Guide tones gerados com sucesso. 1 arquivo(s) MIDI gerado(s). Partitura PDF gerada.'
     assert documents[1][0] == 42
     assert documents[1][1].is_file()
     assert documents[1][2] == "voz_1.mid"
     assert documents[1][3] == "Guide Tones MIDI | voz_1.mid"
+    assert len(documents) == 3
+    assert documents[2][0] == 42
+    assert documents[2][1].read_bytes().startswith(b"%PDF-")
+    assert documents[2][2] == "guide_tones.pdf"
+    assert documents[2][3] == "Partitura PDF | guide_tones.pdf"
 
     import mido
 

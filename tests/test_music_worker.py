@@ -13,6 +13,20 @@ from queue_manager import QueueManager
 from workers.music_worker import MusicWorker
 
 
+@pytest.fixture
+def fake_pdf(monkeypatch):
+    async def generate(musicxml, output):
+        assert musicxml.is_file()
+        output.write_bytes(b"%PDF-1.4\n%%EOF\n")
+        return output
+
+    monkeypatch.setattr(
+        "workers.music_worker.PdfService.generate",
+        generate,
+    )
+
+
+
 class _FakeImproVisorClient:
     def __init__(self, fail: bool = False) -> None:
         self.fail = fail
@@ -69,7 +83,7 @@ async def test_music_worker_chama_cliente_e_adiciona_output(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
-async def test_guide_tones_chama_cliente_e_adiciona_output(tmp_path: Path) -> None:
+async def test_guide_tones_chama_cliente_e_adiciona_output(tmp_path: Path, fake_pdf) -> None:
     store = ArtifactStore(tmp_path)
     client = _FakeImproVisorClient()
     worker = MusicWorker(QueueManager(), client, store)  # type: ignore[arg-type]
@@ -79,14 +93,19 @@ async def test_guide_tones_chama_cliente_e_adiciona_output(tmp_path: Path) -> No
 
     expected_input = store.resolve(job.artifacts[0].relative_path)
     expected_output = store.resolve(f"{job.id}/output.xml")
-    assert result == 'Guide tones gerados com sucesso. 1 arquivo(s) MIDI gerado(s).'
+    assert result == 'Guide tones gerados com sucesso. 1 arquivo(s) MIDI gerado(s). Partitura PDF gerada.'
     assert client.convert_calls == []
     assert client.guidetone_calls == [(expected_input, expected_output)]
     assert expected_input.is_relative_to(store.root)
     assert expected_output.is_relative_to(store.root)
     output = job.artifacts[1]
     midi = job.artifacts[2]
-    assert len(job.artifacts) == 3
+    assert len(job.artifacts) == 4
+    pdf = job.artifacts[3]
+    assert pdf.role == "output"
+    assert pdf.filename == "guide_tones.pdf"
+    assert pdf.media_type == "application/pdf"
+    assert store.resolve(pdf.relative_path).read_bytes().startswith(b"%PDF-")
     assert midi.role == "output"
     assert midi.filename == "voz_1.mid"
     assert midi.media_type == "audio/midi"

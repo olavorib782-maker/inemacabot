@@ -7,6 +7,7 @@ from improvisor_client import ImproVisorClient
 import logging
 
 from midi_service import MidiService
+from pdf_service import PdfService
 from job import Job
 from job_artifact import JobArtifact
 from job_event_bus import JobEventBus
@@ -162,6 +163,41 @@ class MusicWorker(BaseWorker):
                 )
                 success_message += (
                     " Partitura disponivel, mas a geracao MIDI falhou."
+                )
+
+        if job.skill in ("guide_tones", "improvisation"):
+            try:
+                pdf_filename = (
+                    output_filename.rsplit(".", 1)[0] + ".pdf"
+                )
+
+                pdf_relative, pdf_path = (
+                    self.artifact_store.job_path(
+                        job.id, pdf_filename
+                    )
+                )
+
+                await PdfService.generate(
+                    output_path, pdf_path
+                )
+
+                job.artifacts.append(
+                    JobArtifact(
+                        role="output",
+                        relative_path=pdf_relative,
+                        filename=pdf_filename,
+                        media_type="application/pdf",
+                    )
+                )
+
+                success_message += " Partitura PDF gerada."
+
+            except Exception:
+                logger.exception(
+                    "Falha na geracao PDF do Job %s", job.id
+                )
+                success_message += (
+                    " MusicXML disponivel, mas o PDF falhou."
                 )
 
         return success_message

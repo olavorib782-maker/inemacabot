@@ -98,7 +98,7 @@ class ResultNotifier:
                 if (
                     artifact is output_artifact
                     or artifact.role != "output"
-                    or artifact.media_type != "audio/midi"
+                    or artifact.media_type not in ("audio/midi", "application/pdf")
                 ):
                     continue
 
@@ -125,9 +125,13 @@ class ResultNotifier:
                     caminho,
                     artifact.filename,
                     (
-                        f"Guide Tones MIDI | {artifact.filename}"
-                        if job.skill == "guide_tones"
-                        else f"Improvisacao MIDI | {artifact.filename}"
+                        f"Partitura PDF | {artifact.filename}"
+                        if artifact.media_type == "application/pdf"
+                        else (
+                            f"Guide Tones MIDI | {artifact.filename}"
+                            if job.skill == "guide_tones"
+                            else f"Improvisacao MIDI | {artifact.filename}"
+                        )
                     ),
                 )
 
