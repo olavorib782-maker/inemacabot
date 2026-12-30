@@ -139,13 +139,39 @@ public final class ImproVisorBridge {
                         learner,
                         rhythm,
                         score.getChordProg(),
-                        new int[] {60, 79},
+                        tenor ? new int[] {44, 76} : new int[] {60, 79},
                         false,
                         true,
                         new boolean[] {true, true, true}
                     );
 
                 MelodyPart solo = generator.melody();
+
+                // Respeita a tessitura convencional do sax tenor.
+                // Limites em som real, antes da transposicao.
+                if (tenor) {
+                    for (int slot = 0; slot < solo.size(); slot++) {
+                        imp.data.Note note = solo.getNote(slot);
+
+                        if (note == null || note.isRest()) {
+                            continue;
+                        }
+
+                        int pitch = note.getPitch();
+
+                        while (pitch < 44) {
+                            pitch += 12;
+                        }
+
+                        while (pitch > 76) {
+                            pitch -= 12;
+                        }
+
+                        if (pitch != note.getPitch()) {
+                            note.setPitch(pitch);
+                        }
+                    }
+                }
 
                 if (solo.size() != slots) {
                     throw new IllegalStateException(
