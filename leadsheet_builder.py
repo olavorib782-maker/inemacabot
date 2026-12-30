@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Sequence
 
@@ -73,5 +74,12 @@ class LeadsheetBuilder:
             raise LeadsheetValidationError("O símbolo do acorde não pode conter whitespace interno.")
         if any(character in self._FORBIDDEN_CHARACTERS for character in normalized):
             raise LeadsheetValidationError("O símbolo do acorde contém caractere proibido.")
+
+        # Normaliza triades maiores para o Impro-Visor.
+        normalized = re.sub(
+            r"^([A-G][#b]?)maj$",
+            r"\1",
+            normalized,
+        )
 
         return normalized
